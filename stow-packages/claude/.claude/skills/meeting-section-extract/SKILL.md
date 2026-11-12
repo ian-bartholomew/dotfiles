@@ -142,5 +142,5 @@ Downstream skills that compose on this:
 | Globbing `*.md` without excluding `*.transcript.md` | Transcripts sit beside summaries and would be parsed as summaries |
 | Editing `meetings/` files to "normalize" headings | User-owned folder; don't mutate it. Make the awk more robust instead |
 | Conflating empty section with missing section | Distinct cases; downstream callers need to tell them apart |
-| Silent skip of folders missing summaries | Always surface them on stderr — user may need to re-ingest from Zoom |
+| Treating a day with no meetings as an error | Empty days are normal; print nothing and carry on |
 | Using the skill to *act* (create todos, send messages) | Out of scope. Hand bullets back to caller; let composing skill act |
