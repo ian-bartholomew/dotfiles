@@ -39,8 +39,10 @@ VAULT="${VAULT:-$HOME/Documents/Work}"
 if find "$VAULT/meetings" -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*' | grep -q .; then
   echo "Legacy meetings layout found. Run the meetings migration first."; exit 1
 fi
-# DATES: YYYY-MM-DD values from --since, --on, --last N
-for date in $DATES; do
+# DATES: space-separated YYYY-MM-DD values from --since, --on, --last N
+# (piped through tr so it splits the same way in bash and zsh)
+echo "$DATES" | tr ' ' '\n' | while read -r date; do
+  [ -n "$date" ] || continue
   day="$VAULT/meetings/${date//-//}"
   if [ -d "$day" ]; then
     find "$day" -maxdepth 1 -type f -name '*.md' ! -name '*.transcript.md' | sort
