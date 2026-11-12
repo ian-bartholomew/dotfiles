@@ -138,14 +138,20 @@ Issue these in a single assistant message so they execute concurrently.
    the lookback day, then read their bodies. Capture the project name from
    the directory.
 
-3. **Bash — meeting summaries:** glob the lookback day's meeting folders.
+3. **Bash — meeting summaries:** list the lookback day's summaries. Each
+   summary is `meetings/YYYY/MM/DD/<slug>.md`, with a `<slug>.transcript.md`
+   beside it that is skipped.
 
    ```bash
-   ls -d meetings/$LOOKBACK_DATE-*/ 2>/dev/null
+   VAULT="${VAULT:-$HOME/Documents/Work}"
+   if find "$VAULT/meetings" -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*' | grep -q .; then
+     echo "Legacy meetings layout found. Run the meetings migration first."; exit 1
+   fi
+   day="$VAULT/meetings/${LOOKBACK_DATE//-//}"; if [ -d "$day" ]; then find "$day" -maxdepth 1 -type f -name '*.md' ! -name '*.transcript.md' | sort; fi
    ```
 
-   For each, read `summary-*.md` (or `summary.md`). Pull the meeting title
-   from the folder name and a one-line summary from the file.
+   For each file, pull the meeting title from the filename stem and a
+   one-line summary from the file. A day with no meetings prints nothing.
 
 4. **Bash — today's daily note:** read `$DAILY_NOTE_PATH`. Look for any
    user-authored "Plan" / "Today" / "Blockers" sections to lift verbatim

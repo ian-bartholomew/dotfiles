@@ -158,7 +158,7 @@ the post-write check returned exactly 1; the notification status is `ok`; and
 ## Pipeline Overview
 
 ```
-Step 1: Meetings (background)     ──┐  Pull Zoom transcripts into meetings/<date>/
+Step 1: Meetings (background)     ──┐  Pull Zoom transcripts into meetings/YYYY/MM/DD/
                                     │  (meeting-ingest, background subagent)
                                     │
 Step 1.5: Thread cache (fg)       ──┤  Fetch new #fes-platform-support thread
@@ -294,7 +294,7 @@ Dispatch meeting-ingest as a background subagent so it runs in parallel with Ste
 
 Agent prompt template:
 
-> Run the `lyt-assistant:meeting-ingest` skill end-to-end with no arguments. It pulls the past 5 days of Zoom transcripts into `~/Documents/Work/meetings/<date-slug>/`, skipping meetings that already have folders. The Zoom MCP (`mcp__claude_ai_Zoom_for_Claude__*`) must be authenticated — if it isn't, stop and report that, do not try to authenticate. When the skill finishes, report a single block: number of meetings ingested, list of new folder paths, and any meetings skipped because they already existed. Under 150 words.
+> Run the `lyt-assistant:meeting-ingest` skill end-to-end with no arguments. It pulls the past 5 days of Zoom transcripts into `~/Documents/Work/meetings/YYYY/MM/DD/<slug>.md`, skipping meetings that already have summaries. The Zoom MCP (`mcp__claude_ai_Zoom_for_Claude__*`) must be authenticated — if it isn't, stop and report that, do not try to authenticate. When the skill finishes, report a single block: number of meetings ingested, list of new summary paths, and any meetings skipped because they already existed. Under 150 words.
 
 Set `run_in_background: true` so the orchestrator does not block on this. Note the agent ID so it can be joined later (at Step 3.5).
 

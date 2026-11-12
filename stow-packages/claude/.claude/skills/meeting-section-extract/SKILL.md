@@ -1,13 +1,13 @@
 ---
 name: meeting-section-extract
-description: This skill should be used when pulling a named section (Action Items, Decisions, Summary, Risks, Next Steps) out of one or many meeting summary files under meetings/<date>-<topic>/. Triggers on "what did <meeting> decide", "pull decisions from this week's meetings", "extract action items from <date> meetings", or any synthesis step (standup, EOD, one-pager, RFC) that needs the body of a named section across recent meetings without scraping by hand.
+description: This skill should be used when pulling a named section (Action Items, Decisions, Summary, Risks, Next Steps) out of one or many meeting summary files under meetings/YYYY/MM/DD/. Triggers on "what did <meeting> decide", "pull decisions from this week's meetings", "extract action items from <date> meetings", or any synthesis step (standup, EOD, one-pager, RFC) that needs the body of a named section across recent meetings without scraping by hand.
 version: 0.1.0
 allowed-tools: [Bash, Read, Glob]
 ---
 
 # Meeting Section Extract
 
-Read-only primitive that robustly extracts a named section from Obsidian meeting summary files. Handles the `summary-default.md` vs `summary-*.md` fallback and the `##` vs `###` heading-level ambiguity that real summaries contain.
+Read-only primitive that robustly extracts a named section from Obsidian meeting summary files. Handles the year/month/day layout (`<slug>.md` summaries, `<slug>.transcript.md` skipped) and the `##` vs `###` heading-level ambiguity that real summaries contain.
 
 This is the *extraction* primitive — it pulls structured bullets out, but does not act on them. Downstream skills (`meeting-action-items`, `daily-standup`, `end-of-day`, `one-pager`) compose on top of it.
 
@@ -20,7 +20,7 @@ This is the *extraction* primitive — it pulls structured bullets out, but does
 ## When NOT to Use
 
 - Need full meeting context, not a single section → read the summary file directly
-- Need transcript-level detail → `transcript-*.md`, not `summary-*.md`
+- Need transcript-level detail → `<slug>.transcript.md`, not `<slug>.md`
 - Want to *convert* action items into Todoist tasks interactively → use `meeting-action-items` (this skill feeds it)
 - Meeting hasn't been ingested from Zoom yet → run `meeting-ingest` first
 
@@ -28,27 +28,27 @@ This is the *extraction* primitive — it pulls structured bullets out, but does
 
 - **Section name** (required): one of `Action Items`, `Decisions`, `Summary`, `Risks`, `Next Steps`, `Key Takeaways`, or any custom heading text (case-insensitive, trailing colon/whitespace tolerated)
 - **Date range** (optional, default last 7 days): `--since YYYY-MM-DD`, `--on YYYY-MM-DD`, or `--last <N> days`
-- **Topic filter** (optional): substring match on the folder name (e.g. `load-testing`, `standup`)
+- **Topic filter** (optional): substring match on the filename stem (e.g. `load-testing`, `standup`)
 
 ## Pipeline
 
 ### 1. Resolve summary files
 
 ```bash
-# Build the date glob — accept --since, --on, --last N
-for d in meetings/<date-glob>-*/; do
-  [[ -d "$d" ]] || continue
-  f="$d/summary-default.md"
-  [[ -f "$f" ]] || f=$(ls "$d"/summary-*.md 2>/dev/null | head -1)
-  if [[ -f "$f" ]]; then
-    echo "$f"
-  else
-    echo "MISSING_SUMMARY: $d" >&2
+VAULT="${VAULT:-$HOME/Documents/Work}"
+if find "$VAULT/meetings" -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*' | grep -q .; then
+  echo "Legacy meetings layout found. Run the meetings migration first."; exit 1
+fi
+# DATES: YYYY-MM-DD values from --since, --on, --last N
+for date in $DATES; do
+  day="$VAULT/meetings/${date//-//}"
+  if [ -d "$day" ]; then
+    find "$day" -maxdepth 1 -type f -name '*.md' ! -name '*.transcript.md' | sort
   fi
 done
 ```
 
-Folders without any `summary-*.md` are reported on stderr at the end so the caller knows transcripts may need running through Zoom summary generation (`meeting-ingest`).
+Apply the topic filter by matching the filename stem. Days with no folder print nothing and are not an error.
 
 ### 2. Extract the section
 
@@ -93,12 +93,12 @@ Why this works:
 ### 3. Emit per-file output
 
 ```
-=== meetings/2026-05-28-platform-standup/summary-default.md ===
+=== meetings/2026/05/28/platform-standup.md ===
 - <bullet 1>
 - <bullet 2>
   - <nested bullet>
 
-=== meetings/2026-05-29-load-testing-daily-checkin/summary-default.md ===
+=== meetings/2026/05/29/load-testing-daily-checkin.md ===
 (no Action Items section found)
 ```
 
@@ -139,7 +139,7 @@ Downstream skills that compose on this:
 | Mistake | Reason |
 |---|---|
 | `awk '/^## Action Items/,/^## /{print}'` (the naive range) | Misses `### Action Items` summaries, and stops too early when the section is nested deeper |
-| Hard-coding `summary-default.md` only | Some meetings have differently-suffixed summary files (`summary-AI.md`, etc.) |
+| Globbing `*.md` without excluding `*.transcript.md` | Transcripts sit beside summaries and would be parsed as summaries |
 | Editing `meetings/` files to "normalize" headings | User-owned folder; don't mutate it. Make the awk more robust instead |
 | Conflating empty section with missing section | Distinct cases; downstream callers need to tell them apart |
 | Silent skip of folders missing summaries | Always surface them on stderr — user may need to re-ingest from Zoom |
