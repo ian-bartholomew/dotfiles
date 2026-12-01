@@ -106,7 +106,7 @@ def render_settings(template: str, dir: Path, skill_real: Path, project_dir: Pat
     perms["allow"] += [f"mcp__atlassian__{tool}" for tool in ATLASSIAN_READ_TOOLS]
     perms["allow"].append(f"Agent({ENGINEER})")
     if project_dir is not None:
-        perms["allow"] += [f"Read(/{project_dir}/**)", f"Write(/{project_dir}/log.md)", f"Edit(/{project_dir}/log.md)"]
+        perms["allow"] += [f"Read(/{project_dir}/**)", f"Edit(/{project_dir}/log.md)"]
     return settings
 
 
@@ -116,7 +116,15 @@ def restricted_flags(help_text: str) -> list:
     return ["--setting-sources", "project,local"]
 
 
-def build_argv(claude: str, dir: Path, key: str, flags: list, project: str | None, snapshot: Path | None) -> list:
+def read_dirs(project_dir: Path | None) -> list:
+    candidates = [SKILL_DIR, Path("~/dev").expanduser(), Path("~/Documents/Work/wiki").expanduser()]
+    if project_dir is not None:
+        candidates.append(project_dir)
+    return [str(c) for c in candidates if c.is_dir()]
+
+
+def build_argv(claude: str, dir: Path, key: str, flags: list, project: str | None, snapshot: Path | None,
+               add_dirs: list | None = None) -> list:
     control = dir / ".control"
     prompt = f"/{SKILL_NAME} {key} --dir {dir}"
     if project:
@@ -128,6 +136,7 @@ def build_argv(claude: str, dir: Path, key: str, flags: list, project: str | Non
         "--settings", str(control / "tabletop-settings.json"),
         "--tools", TOOLS,
         "--strict-mcp-config", "--mcp-config", str(control / "mcp.json"),
+        *[a for d in (add_dirs or []) for a in ("--add-dir", d)],
         "--plugin-dir", str(SKILL_DIR),
         "--permission-mode", "dontAsk",
         prompt,
@@ -198,7 +207,7 @@ def prepare_dir(dir: Path, resume: bool, args, settings: dict, accounts: dict, n
         atomic_write_json(dir / "state.json", {
             "status": "in-progress",
             "phase": "start",
-            "created_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "created_at": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "key": args.key,
         })
     for name in configs:
@@ -209,7 +218,7 @@ def prepare_dir(dir: Path, resume: bool, args, settings: dict, accounts: dict, n
 
 def main(argv: list, runner=subprocess.run, now: datetime | None = None) -> int:
     try:
-        return _run(argv, runner, now or datetime.now(timezone.utc))
+        return _run(argv, runner, now or datetime.now().astimezone())
     except TabletopError as e:
         print(str(e), file=sys.stderr)
         return 2
@@ -235,7 +244,8 @@ def _run(argv: list, runner, now: datetime) -> int:
     settings = render_settings((SKILL_DIR / "templates" / "tabletop-settings.json").read_text(), dir,
                                SKILL_DIR, project_dir.resolve() if project_dir else None)
     snapshot = prepare_dir(dir, resume, args, settings, resolved, now)
-    cmd = build_argv(claude, dir, args.key, flags, args.project, snapshot)
+    cmd = build_argv(claude, dir, args.key, flags, args.project, snapshot,
+                     read_dirs(project_dir.resolve() if project_dir else None))
     if args.dry_run:
         print(" ".join(shlex.quote(c) for c in cmd))
         return 0

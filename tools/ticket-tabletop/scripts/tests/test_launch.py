@@ -7,14 +7,14 @@ import os
 import stat
 import subprocess
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from helpers import SKILL, TabletopTestCase
 
 from tabletop_guard import load_guard_config
 from tabletop_lib import ENGINEER, SESSION_SCRIPTS, TabletopError
-from launch import build_argv, main, parse_accounts, parse_args, pick_dir, render_settings, restricted_flags
+from launch import build_argv, main, read_dirs, parse_accounts, parse_args, pick_dir, render_settings, restricted_flags
 
 TEMPLATE = (SKILL / "templates" / "tabletop-settings.json").read_text()
 NOW = datetime(2026, 11, 30, 15, 2, tzinfo=timezone.utc)
@@ -131,9 +131,13 @@ class SettingsTests(TabletopTestCase):
         deny = render_settings(TEMPLATE, self.dir, SKILL, None)["permissions"]["deny"]
         for rule in ("mcp__plugin_fbg-core_atlassian", "mcp__claude_ai_*", "mcp__atlassian__execute*"):
             self.assertIn(rule, deny)
-        for tool in ("Write", "Edit"):
-            for name in (".control/**", ".claude/**", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"):
-                self.assertIn(f"{tool}(/{self.dir}/{name})", deny)
+        for name in (".control/**", ".claude/**", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"):
+            self.assertIn(f"Edit(/{self.dir}/{name})", deny)
+
+    def test_settings_have_no_write_rules(self):
+        settings = render_settings(TEMPLATE, self.dir, SKILL, self.root / "projects" / "p1")
+        rules = settings["permissions"]["allow"] + settings["permissions"]["deny"]
+        self.assertFalse([r for r in rules if r.startswith("Write(")])
 
     def test_restricted_word_boundary(self):
         self.assertEqual(restricted_flags("--restricted-foo"), ["--setting-sources", "project,local"])
@@ -142,7 +146,6 @@ class SettingsTests(TabletopTestCase):
         proj = self.root / "projects" / "p1"
         allow = render_settings(TEMPLATE, self.dir, SKILL, proj)["permissions"]["allow"]
         self.assertIn(f"Read(/{proj}/**)", allow)
-        self.assertIn(f"Write(/{proj}/log.md)", allow)
         self.assertIn(f"Edit(/{proj}/log.md)", allow)
 
     def test_no_unrendered_tokens(self):
@@ -155,6 +158,21 @@ class FlagTests(TabletopTestCase):
 
     def test_restricted_fallback(self):
         self.assertEqual(restricted_flags("usage: claude"), ["--setting-sources", "project,local"])
+
+    def test_add_dirs_emitted_before_prompt_only_for_existing(self):
+        argv = build_argv("claude", self.dir, "FAKE-1", [], None, None, [str(SKILL), str(self.root)])
+        pairs = [argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"]
+        self.assertEqual(pairs, [str(SKILL), str(self.root)])
+        self.assertTrue(argv.index("--add-dir") < argv.index("--permission-mode"))
+
+    def test_read_dirs_skips_missing_and_includes_project(self):
+        proj = self.root / "projects" / "p1"
+        self.assertNotIn(str(proj), read_dirs(proj))
+        proj.mkdir(parents=True)
+        dirs = read_dirs(proj)
+        self.assertIn(str(proj), dirs)
+        self.assertIn(str(SKILL), dirs)
+        self.assertTrue(all(Path(d).is_dir() for d in dirs))
 
     def test_build_argv(self):
         argv = build_argv("claude", self.dir, "FAKE-1", ["--restricted"], "p1", self.dir / "snapshot-input.json")
@@ -216,6 +234,24 @@ class MainTests(TabletopTestCase):
         self.assertEqual(rc, 0)
         self.assertEqual((d / ".control" / "audit.jsonl").read_text(), "keep\n")
         self.assertEqual(mode(d / ".control"), 0o555)
+
+    def test_dir_date_is_local_and_created_at_is_utc(self):
+        local = datetime(2026, 11, 30, 23, 30, tzinfo=timezone(timedelta(hours=-8)))
+        (self.root / "tabletops" / "FAKE-1-2026-11-30").rmdir()
+        with contextlib.redirect_stdout(io.StringIO()):
+            main(["FAKE-1", "--dry-run"], runner=FakeRunner(), now=local)
+        state = json.loads((self.root / "tabletops/FAKE-1-2026-11-30/state.json").read_text())
+        self.assertEqual(state["created_at"], "2026-12-01T07:30:00Z")
+
+    def test_prompt_dir_is_realpath(self):
+        link = self.root / "link"
+        link.symlink_to(self.root)
+        os.environ["TABLETOP_WORK_ROOT"] = str(link)
+        (self.root / "tabletops" / "FAKE-1-2026-11-30").rmdir()
+        self.run_main()
+        real = self.root / "tabletops/FAKE-1-2026-11-30"
+        self.assertIn(f"--dir {real}", self.out)
+        self.assertNotIn(str(link), self.out)
 
     def test_snapshot_copied(self):
         (self.root / "tabletops" / "FAKE-1-2026-11-30").rmdir()

@@ -188,6 +188,27 @@ class AuditTests(TabletopTestCase):
         (self.control / "audit.jsonl").write_text("")
         self.assertFalse(verify(self.dir)["ok"])
 
+    def test_empty_audit_ok_when_guard_allowed_nothing(self):
+        (self.control / "audit.jsonl").write_text("")
+        (self.control / "guard-audit.jsonl").unlink()
+        chain_append(self.control / "guard-audit.jsonl", {"tool": "Bash", "decision": "deny"})
+        res = verify(self.dir)
+        self.assertTrue(res["ok"], res)
+
+    def test_empty_audit_fails_when_guard_allowed_calls(self):
+        (self.control / "audit.jsonl").write_text("")
+        chain_append(self.control / "guard-audit.jsonl", {"tool": "Read", "decision": "allow"})
+        chain_append(self.control / "guard-audit.jsonl", {"tool": "Read", "decision": "allow"})
+        res = verify(self.dir)
+        self.assertFalse(res["ok"])
+        self.assertEqual(failure_reason(res), "audit.jsonl empty but guard allowed 3 calls")
+
+    def test_empty_guard_audit_always_fails(self):
+        (self.control / "guard-audit.jsonl").write_text("")
+        res = verify(self.dir)
+        self.assertFalse(res["ok"])
+        self.assertIn("guard-audit log missing or empty", failure_reason(res))
+
     def test_guard_bypass_detected(self):
         chain_append(self.control / "audit.jsonl", {"tool": "Write", "status": "ok"})
         res = verify(self.dir)

@@ -97,12 +97,20 @@ def verify(dir: Path) -> dict:
     control = dir / ".control"
     errors = []
     chains = {}
+    empty_audit = None
     for name in ("audit", "guard-audit"):
         path = control / f"{name}.jsonl"
         if not path.exists() or path.stat().st_size == 0:
             chains[name] = [False, 0]
             continue
         chains[name] = list(_safe_chain(path))
+    audit_path = control / "audit.jsonl"
+    if audit_path.exists() and audit_path.stat().st_size == 0 and chains["guard-audit"][0]:
+        guard_allows = sum(1 for r in _records(control / "guard-audit.jsonl", []) if r.get("decision") == "allow")
+        if guard_allows == 0:
+            chains["audit"] = [True, 0]
+        else:
+            empty_audit = f"audit.jsonl empty but guard allowed {guard_allows} calls"
 
     ledgers = {}
     for path in sorted([dir / "setup-ledger.jsonl", *dir.glob("runs/*/ledger.jsonl")]):
@@ -113,7 +121,7 @@ def verify(dir: Path) -> dict:
         ledgers[rel] = _ledger_check(path) if ok else [False, f"chain broken at line {bad}"]
 
     mutations = 0
-    if chains["guard-audit"][0] and chains["audit"][0]:
+    if chains["guard-audit"][0] and chains["audit"][0] and empty_audit is None:
         guard = _records(control / "guard-audit.jsonl", errors)
         audit = _records(control / "audit.jsonl", errors)
         real_dir = os.path.realpath(dir)
@@ -128,13 +136,15 @@ def verify(dir: Path) -> dict:
             if n > allowed[tool]:
                 errors.append(f"audit shows {n} {tool} call(s) but the guard allowed {allowed[tool]}")
 
-    ok = (all(c[0] for c in chains.values()) and all(v[0] for v in ledgers.values())
+    ok = (empty_audit is None and all(c[0] for c in chains.values()) and all(v[0] for v in ledgers.values())
           and not errors and mutations == 0)
-    return {"ok": ok, "chains": chains, "ledgers": ledgers, "mutations_allowed": mutations,
+    return {"ok": ok, "empty_audit": empty_audit, "chains": chains, "ledgers": ledgers, "mutations_allowed": mutations,
             "errors": errors}
 
 
 def failure_reason(result: dict) -> str:
+    if result.get("empty_audit"):
+        return result["empty_audit"]
     for name, (ok, bad) in result["chains"].items():
         if not ok:
             return f"{name} log missing or empty" if bad == 0 else f"{name} chain broken at line {bad}"
