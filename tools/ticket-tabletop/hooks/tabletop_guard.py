@@ -11,10 +11,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "scripts"))
-
-from tabletop_lib import TabletopError, chain_append  # noqa: E402
-
 BUILTIN_TOOLS = {"Read", "Grep", "Glob", "Write", "Edit", "Bash", "Agent", "AskUserQuestion", "ToolSearch"}
 READ_TOOLS = {"Read", "Grep", "Glob"}
 WRITE_TOOLS = {"Write", "Edit"}
@@ -31,6 +27,7 @@ class GuardConfig:
     mcp_allowed: set = field(default_factory=set)
     agent_types: set = field(default_factory=set)
     secret_globs: list = field(default_factory=list)
+    denied_roots: list = field(default_factory=list)
     max_engineer_calls: int = 25
 
 
@@ -73,42 +70,76 @@ def load_guard_config(settings_path: Path) -> GuardConfig:
             cfg.agent_types.add(inner)
     for rule in perms.get("deny", []):
         m = RULE_RE.match(rule)
-        if m and m.group(1) == "Read" and not m.group(2).startswith(("/", "~")):
-            if m.group(2) not in cfg.secret_globs:
-                cfg.secret_globs.append(m.group(2))
+        if not m or m.group(1) not in ("Read", "Write", "Edit"):
+            continue
+        inner = m.group(2)
+        if inner.startswith(("//", "~")):
+            root = _rule_root(inner)
+            if root not in cfg.denied_roots:
+                cfg.denied_roots.append(root)
+        elif m.group(1) == "Read" and not inner.startswith("/") and inner not in cfg.secret_globs:
+            cfg.secret_globs.append(inner)
     return cfg
 
 
+def _cf(s: str) -> str:
+    return s.casefold()
+
+
 def _under(path: str, root: str) -> bool:
+    path, root = _cf(path), _cf(root)
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 
-def _is_secret(paths: list, globs: list) -> bool:
-    for p in paths:
-        base = os.path.basename(p)
-        for g in globs:
-            short = g[3:] if g.startswith("**/") else g
-            if fnmatch.fnmatch(p, g) or fnmatch.fnmatch(base, short):
-                return True
+def _glob_match(value: str, globs: list) -> bool:
+    value = _cf(value)
+    for g in globs:
+        g = _cf(g)
+        short = g[3:] if g.startswith("**/") else g
+        if fnmatch.fnmatch(value, g) or fnmatch.fnmatch(os.path.basename(value), short):
+            return True
     return False
 
 
-def _check_path(raw, roots: list, cfg: GuardConfig) -> tuple:
+def _is_secret(paths: list, globs: list) -> bool:
+    return any(_glob_match(p, globs) for p in paths)
+
+
+def _check_path(raw, roots: list, cfg: GuardConfig, cwd) -> tuple:
     if not isinstance(raw, str) or not raw:
         return False, "missing path"
     expanded = os.path.expanduser(raw)
+    if not os.path.isabs(expanded):
+        if not isinstance(cwd, str) or not os.path.isabs(cwd):
+            return False, "relative path without an absolute cwd"
+        expanded = os.path.join(cwd, expanded)
     real = os.path.realpath(expanded)
     if not any(_under(real, r) for r in roots):
         return False, f"path outside allowed roots: {real}"
     if _under(real, cfg.control_dir):
         return False, "control directory is off limits"
+    if any(_under(real, r) for r in cfg.denied_roots):
+        return False, f"denied path: {real}"
     if _is_secret([raw, expanded, real], cfg.secret_globs):
         return False, f"secret path: {real}"
-    return True, "ok"
+    return True, real
 
 
-def _bad_pattern(value) -> bool:
-    return isinstance(value, str) and (".." in value or value.startswith(("/", "~")))
+def _bad_glob(value, cfg: GuardConfig) -> bool:
+    if not isinstance(value, str):
+        return False
+    if ".." in value or value.startswith(("/", "~")):
+        return True
+    segments = _cf(value).split("/")
+    if ".control" in segments:
+        return True
+    return _glob_match(value, cfg.secret_globs) or _glob_match(segments[-1], cfg.secret_globs)
+
+
+def _protected_config(real: str, cfg: GuardConfig) -> bool:
+    base = os.path.dirname(cfg.control_dir)
+    return (_under(real, os.path.join(base, ".claude"))
+            or _cf(real) in {_cf(os.path.join(base, n)) for n in (".mcp.json", "CLAUDE.md", "CLAUDE.local.md")})
 
 
 def decide(tool_name: str, tool_input: dict, cfg: GuardConfig, agent_id=None, prior_calls: int = 0,
@@ -122,15 +153,29 @@ def decide(tool_name: str, tool_input: dict, cfg: GuardConfig, agent_id=None, pr
 
     if tool_name in READ_TOOLS:
         if tool_name == "Read":
-            raw = tool_input.get("file_path")
-        else:
-            raw = tool_input.get("path") or cwd
-            if _bad_pattern(tool_input.get("pattern")) or _bad_pattern(tool_input.get("glob")):
-                return False, "pattern escapes the working directory"
-        return _check_path(raw, cfg.read_roots, cfg)
+            ok, real = _check_path(tool_input.get("file_path"), cfg.read_roots, cfg, cwd)
+            return (ok, "ok") if ok else (False, real)
+        raw = tool_input.get("path") or cwd
+        glob_value = tool_input.get("pattern") if tool_name == "Glob" else tool_input.get("glob")
+        if _bad_glob(glob_value, cfg):
+            return False, "glob escapes the working directory or names protected files"
+        ok, real = _check_path(raw, cfg.read_roots, cfg, cwd)
+        if not ok:
+            return False, real
+        if _under(cfg.control_dir, real):
+            return False, "search would reach the control directory"
+        if (tool_name == "Grep" and tool_input.get("output_mode") == "content"
+                and os.path.isdir(real)):
+            return False, "content search of a directory: use Read on files"
+        return True, "ok"
 
     if tool_name in WRITE_TOOLS:
-        return _check_path(tool_input.get("file_path"), cfg.write_roots, cfg)
+        ok, real = _check_path(tool_input.get("file_path"), cfg.write_roots, cfg, cwd)
+        if not ok:
+            return False, real
+        if _protected_config(real, cfg):
+            return False, "session config files are protected"
+        return True, "ok"
 
     if tool_name == "Bash":
         command = tool_input.get("command")
@@ -166,6 +211,9 @@ def _prior_calls(audit: Path, agent_id) -> int:
 
 
 def run(settings: Path, stdin_text: str) -> tuple:
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "scripts"))
+    from tabletop_lib import chain_append
+
     cfg = load_guard_config(settings)
     event = json.loads(stdin_text)
     tool = event["tool_name"]

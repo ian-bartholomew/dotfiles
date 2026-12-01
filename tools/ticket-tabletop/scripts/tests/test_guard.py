@@ -85,8 +85,80 @@ class GuardTests(TabletopTestCase):
                      "credentials.json", ".npmrc", ".git-credentials"]:
             self.deny("Read", {"file_path": f"{self.dir}/{name}"})
 
-    def test_grep_default_path_is_cwd(self): self.allow("Grep", {"pattern": "x"}, cwd=str(self.dir))
+    def test_grep_default_path_is_cwd(self):
+        self.allow("Grep", {"pattern": "x"}, cwd=str(self.dir / "runs"))
+        self.deny("Grep", {"pattern": "x"}, cwd=str(self.dir))
     def test_grep_no_cwd_denied(self): self.deny("Grep", {"pattern": "x"})
+    def test_case_variants_denied(self):
+        for name in [".ENV", "K.PEM", ".CONTROL/accounts.json"]:
+            self.deny("Read", {"file_path": f"{self.dir}/{name}"})
+        for tool in ["Edit", "Write"]:
+            self.deny(tool, {"file_path": f"{self.dir}/.CONTROL/guard-audit.jsonl"})
+            self.deny(tool, {"file_path": f"{self.dir}/.Control/x"})
+
+    def test_grep_secret_glob_denied(self):
+        self.deny("Grep", {"pattern": "x", "path": str(self.dir / "runs"), "glob": ".env"})
+        self.deny("Grep", {"pattern": "x", "path": str(self.dir / "runs"), "glob": "*.PEM"})
+
+    def test_grep_ancestor_of_control_denied(self):
+        self.deny("Grep", {"pattern": ".", "path": str(self.dir)})
+
+    def test_glob_control_segment_denied(self):
+        self.deny("Glob", {"pattern": ".control/*", "path": str(self.dir)})
+        self.deny("Glob", {"pattern": "**/.Control/*", "path": str(self.dir / "runs")})
+
+    def test_grep_content_directory_denied(self):
+        (self.dir / "runs").mkdir()
+        self.deny("Grep", {"pattern": "x", "path": str(self.dir / "runs"), "output_mode": "content"})
+
+    def test_grep_content_file_allowed(self):
+        (self.dir / "runs").mkdir()
+        f = self.dir / "runs" / "a.txt"
+        f.write_text("x")
+        self.allow("Grep", {"pattern": "x", "path": str(f), "output_mode": "content"})
+
+    def test_grep_files_with_matches_and_regex_allowed(self):
+        (self.dir / "runs").mkdir()
+        self.allow("Grep", {"pattern": "a..b", "path": str(self.dir / "runs"),
+                            "output_mode": "files_with_matches"})
+        self.allow("Grep", {"pattern": "/api/v1", "path": str(self.dir / "runs")})
+
+    def test_relative_path_uses_event_cwd(self):
+        self.allow("Read", {"file_path": "a.json"}, cwd=str(self.dir))
+        self.deny("Read", {"file_path": ".control/x"}, cwd=str(self.dir))
+        self.deny("Read", {"file_path": "a.json"})
+
+    def test_denied_root_enforced(self):
+        aws = self.dir / "aws"
+        self.cfg.denied_roots.append(os.path.realpath(aws))
+        self.deny("Read", {"file_path": f"{aws}/config"})
+        self.deny("Write", {"file_path": f"{aws}/config"})
+
+    def test_deny_rule_root_parsed(self):
+        data = json.loads(self.settings.read_text())
+        data["permissions"]["deny"].append("Read(~/.aws/**)")
+        self.settings.write_text(json.dumps(data))
+        cfg = load_guard_config(self.settings)
+        self.assertIn(os.path.realpath(os.path.expanduser("~/.aws")), cfg.denied_roots)
+
+    def test_session_config_files_protected(self):
+        for name in [".claude/settings.json", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"]:
+            self.deny("Write", {"file_path": f"{self.dir}/{name}"})
+            self.deny("Edit", {"file_path": f"{self.dir}/{name}"})
+
+    def test_import_failure_blocks(self):
+        import shutil, tempfile
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            (tmp / "hooks").mkdir()
+            shutil.copy(HOOK, tmp / "hooks" / "tabletop_guard.py")
+            payload = json.dumps({"tool_name": "Read", "tool_input": {"file_path": f"{self.dir}/a"}}).encode()
+            res = subprocess.run([sys.executable, str(tmp / "hooks" / "tabletop_guard.py"),
+                                  "--settings", str(self.settings)], input=payload, capture_output=True)
+            self.assertEqual(res.returncode, 2)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_glob_dotdot_denied(self): self.deny("Glob", {"pattern": "../../**", "path": str(self.dir)})
     def test_glob_absolute_denied(self): self.deny("Glob", {"pattern": "/etc/*", "path": str(self.dir)})
     def test_write_outside_denied(self): self.deny("Write", {"file_path": str(Path.home() / ".claude/settings.json")})
