@@ -1,0 +1,215 @@
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+from tabletop_lib import (
+    ATLASSIAN_READ_TOOLS,
+    ENGINEER,
+    SESSION_SCRIPTS,
+    SKILL_NAME,
+    TabletopError,
+    atomic_write_json,
+    read_json,
+    work_root,
+)
+
+SKILL_DIR = Path(__file__).resolve().parents[1]
+KEY_RE = re.compile(r"^[A-Z][A-Z0-9]+-[0-9]+$")
+NAME_RE = re.compile(r"^[a-z0-9-]+$")
+PROFILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+TOOLS = "Read,Grep,Glob,Write,Edit,Bash,Agent,AskUserQuestion,ToolSearch"
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise TabletopError(message)
+
+
+def parse_args(argv: list) -> argparse.Namespace:
+    p = _Parser(prog="tabletop")
+    p.add_argument("key")
+    p.add_argument("--project")
+    p.add_argument("--snapshot")
+    p.add_argument("--accounts")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--resume", choices=["ask", "yes", "no"], default="ask")
+    args = p.parse_args(argv)
+    if not KEY_RE.match(args.key):
+        raise TabletopError(f"bad ticket key: {args.key}")
+    if args.project is not None:
+        if not NAME_RE.match(args.project):
+            raise TabletopError(f"bad project name: {args.project}")
+        if not (work_root() / "projects" / args.project).is_dir():
+            raise TabletopError(f"project not found: {args.project}")
+    if args.snapshot is not None and not Path(args.snapshot).is_file():
+        raise TabletopError(f"snapshot file not found: {args.snapshot}")
+    return args
+
+
+def parse_accounts(spec: str | None) -> dict:
+    accounts = {}
+    for item in (spec or "").split(","):
+        if not item:
+            continue
+        name, sep, profile = item.partition("=")
+        if not sep or not NAME_RE.match(name) or not PROFILE_RE.match(profile):
+            raise TabletopError(f"bad account spec: {item}")
+        accounts[name] = profile
+    return accounts
+
+
+def pick_dir(base: Path, key: str, now: datetime, resume: str) -> tuple:
+    dir = base / f"{key}-{now.strftime('%Y-%m-%d')}"
+    if not dir.exists():
+        return dir, False
+    state = read_json(dir / "state.json", {}) or {}
+    if state.get("status") == "in-progress":
+        if resume == "ask":
+            reply = input(f"{dir} is in progress. Resume it? [y/N] ")
+            resume = "yes" if reply.strip().lower() in ("y", "yes") else "no"
+        if resume == "yes":
+            return dir, True
+    fresh = base / f"{dir.name}-{now.strftime('%H%M')}"
+    if fresh.exists():
+        raise TabletopError(f"{fresh} already exists")
+    return fresh, False
+
+
+def render_settings(template: str, dir: Path, skill_real: Path, project_dir: Path | None) -> dict:
+    settings = json.loads(template.replace("@DIR@", str(dir)).replace("@SKILL@", str(skill_real)))
+    perms = settings["permissions"]
+    perms["allow"] += [f"Bash(python3 {skill_real}/scripts/{name}.py *)" for name in SESSION_SCRIPTS]
+    perms["allow"] += [f"mcp__atlassian__{tool}" for tool in ATLASSIAN_READ_TOOLS]
+    perms["allow"].append(f"Agent({ENGINEER})")
+    if project_dir is not None:
+        perms["allow"] += [f"Read(/{project_dir}/**)", f"Write(/{project_dir}/log.md)", f"Edit(/{project_dir}/log.md)"]
+    return settings
+
+
+def restricted_flags(help_text: str) -> list:
+    if "--restricted" in help_text:
+        return ["--restricted"]
+    return ["--setting-sources", "project,local"]
+
+
+def build_argv(claude: str, dir: Path, key: str, flags: list, project: str | None, snapshot: Path | None) -> list:
+    control = dir / ".control"
+    prompt = f"/{SKILL_NAME} {key} --dir {dir}"
+    if project:
+        prompt += f" --project {project}"
+    if snapshot:
+        prompt += f" --snapshot {snapshot}"
+    return [
+        claude, *flags,
+        "--settings", str(control / "tabletop-settings.json"),
+        "--tools", TOOLS,
+        "--strict-mcp-config", "--mcp-config", str(control / "mcp.json"),
+        "--plugin-dir", str(SKILL_DIR),
+        "--permission-mode", "dontAsk",
+        prompt,
+    ]
+
+
+def lookup_accounts(accounts: dict, dry_run: bool, runner) -> dict:
+    result = {}
+    for name, profile in accounts.items():
+        if dry_run:
+            result[name] = {"profile": profile, "account_id": "dry-run", "arn": "dry-run"}
+            continue
+        cmd = ["aws", "sts", "get-caller-identity", "--profile", profile, "--output", "json"]
+        proc = runner(cmd, capture_output=True, text=True)
+        if proc.returncode != 0:
+            runner(["aws", "sso", "login", "--profile", profile])
+            proc = runner(cmd, capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise TabletopError(f"aws profile {profile} is not usable: {proc.stderr.strip()}")
+        ident = json.loads(proc.stdout)
+        result[name] = {"profile": profile, "account_id": ident["Account"], "arn": ident["Arn"]}
+    return result
+
+
+def prepare_dir(dir: Path, resume: bool, args, settings: dict, accounts: dict, now: datetime) -> Path | None:
+    control = dir / ".control"
+    control.mkdir(parents=True, exist_ok=True)
+    if resume:
+        os.chmod(control, 0o755)
+    configs = {
+        "tabletop-settings.json": settings,
+        "mcp.json": json.loads((SKILL_DIR / "templates" / "mcp.json").read_text()),
+        "accounts.json": {"accounts": accounts},
+    }
+    for name, obj in configs.items():
+        atomic_write_json(control / name, obj)
+    for name in ("audit.jsonl", "guard-audit.jsonl"):
+        with open(control / name, "a"):
+            pass
+        os.chmod(control / name, 0o644)
+    snapshot = None
+    if args.snapshot:
+        snapshot = dir / "snapshot-input.json"
+        shutil.copyfile(args.snapshot, snapshot)
+    if not resume:
+        atomic_write_json(dir / "state.json", {
+            "status": "in-progress",
+            "phase": "start",
+            "created_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "key": args.key,
+        })
+    for name in configs:
+        os.chmod(control / name, 0o444)
+    os.chmod(control, 0o555)
+    return snapshot
+
+
+def main(argv: list, runner=subprocess.run, now: datetime | None = None) -> int:
+    try:
+        return _run(argv, runner, now or datetime.now(timezone.utc))
+    except TabletopError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+
+
+def _run(argv: list, runner, now: datetime) -> int:
+    args = parse_args(argv)
+    accounts = parse_accounts(args.accounts)
+    root = work_root()
+    project_dir = root / "projects" / args.project if args.project else None
+    base = (project_dir if project_dir else root) / "tabletops"
+    dir, resume = pick_dir(base, args.key, now, args.resume)
+    dir.mkdir(parents=True, exist_ok=True)
+    dir = dir.resolve()
+    settings = render_settings((SKILL_DIR / "templates" / "tabletop-settings.json").read_text(), dir,
+                               SKILL_DIR, project_dir.resolve() if project_dir else None)
+    resolved = lookup_accounts(accounts, args.dry_run, runner)
+    snapshot = prepare_dir(dir, resume, args, settings, resolved, now)
+    if args.dry_run:
+        flags = ["--restricted"]
+        claude = "claude"
+    else:
+        claude = shutil.which("claude") or "claude"
+        flags = restricted_flags(runner([claude, "--help"], capture_output=True, text=True).stdout or "")
+    cmd = build_argv(claude, dir, args.key, flags, args.project, snapshot)
+    if args.dry_run:
+        print(" ".join(shlex.quote(c) for c in cmd))
+        return 0
+    runner(cmd, cwd=dir)
+    verify = runner([sys.executable, str(SKILL_DIR / "scripts" / "verify_audit.py"), str(dir), "--stamp"],
+                    capture_output=True, text=True)
+    if verify.stdout:
+        print(verify.stdout.strip())
+    if verify.returncode != 0:
+        print(verify.stderr.strip(), file=sys.stderr)
+    return verify.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

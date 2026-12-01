@@ -1,0 +1,68 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(/@DIR@/**)",
+      "Read(/@SKILL@/**)",
+      "Read(~/dev/**)",
+      "Read(~/Documents/Work/wiki/**)",
+      "Write(/@DIR@/**)",
+      "Edit(/@DIR@/**)",
+      "AskUserQuestion",
+      "ToolSearch"
+    ],
+    "deny": [
+      "Read(/@DIR@/.control/**)",
+      "Write(/@DIR@/.control/**)",
+      "Edit(/@DIR@/.control/**)",
+      "mcp__atlassian__execute*",
+      "mcp__atlassian__createJiraIssue",
+      "mcp__atlassian__editJiraIssue",
+      "mcp__atlassian__transitionJiraIssue",
+      "mcp__atlassian__addOrEditJiraIssueComment",
+      "mcp__atlassian__createConfluenceContent",
+      "mcp__atlassian__updateConfluenceContent",
+      "mcp__atlassian__addGraphContext",
+      "mcp__plugin_fbg-core_atlassian",
+      "mcp__claude_ai_*",
+      "WebFetch",
+      "WebSearch",
+      "NotebookEdit",
+      "Read(**/.env*)",
+      "Read(**/*.tfstate*)",
+      "Read(**/*.tfvars)",
+      "Read(**/.terraform/**)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Read(**/*secret*)",
+      "Read(**/*credentials*)",
+      "Read(**/.git-credentials)",
+      "Read(**/.npmrc)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 @SKILL@/hooks/tabletop_guard.py --settings @DIR@/.control/tabletop-settings.json",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 @SKILL@/hooks/tabletop_audit.py --control @DIR@/.control",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
+}
