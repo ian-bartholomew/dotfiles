@@ -198,7 +198,17 @@ def build(snapshot: dict, table) -> dict:
         if status[u] == "done":
             external[u] = {"reason": "done", "status_class": "done", "fetch_error": None}
 
+    def lifted(key: str) -> str:
+        i = issues.get(key)
+        return i["parent"] if i and i["issuetype"] == "Sub-task" and i.get("parent") in issues else key
+
+    def own_epic(unit: str, epic: str) -> bool:
+        return issues.get(epic, {}).get("issuetype") == "Epic" and issues.get(unit, {}).get("parent") == epic
+
     for a, b in sorted(raw):
+        la, lb = lifted(a), lifted(b)
+        if own_epic(la, lb) or own_epic(lb, la):
+            continue
         for x in resolve(a):
             for y in resolve(b):
                 if x == y:

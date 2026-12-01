@@ -108,6 +108,39 @@ class GraphTests(TabletopTestCase):
         self.assertEqual(cats(g).count("cycle"), 1)
         self.assertEqual(g["units"]["FAKE-11"]["subtasks"], ["FAKE-111", "FAKE-112"])
 
+    def own_epic_snapshot(self, **epic_over):
+        issues = {"FAKE-1": issue("FAKE-1", None, "Feature"), "FAKE-10": issue("FAKE-10", "FAKE-1", "Epic", **epic_over)}
+        for n, key in enumerate(("FAKE-11", "FAKE-12", "FAKE-13")):
+            issues[key] = issue(key, "FAKE-10", rank=f"0|a{n}0")
+        return {"root": "FAKE-1", "issues": issues}
+
+    def test_unit_blocks_own_epic_adds_no_edges(self):
+        snap = self.own_epic_snapshot()
+        snap["issues"]["FAKE-11"]["blocks"] = ["FAKE-10"]
+        g = build(snap, TABLE)
+        self.assertEqual(g["edges"], [])
+        self.assertNotIn("cycle", cats(g))
+
+    def test_own_epic_blocks_unit_adds_no_edges(self):
+        snap = self.own_epic_snapshot(blocks=["FAKE-11"])
+        g = build(snap, TABLE)
+        self.assertEqual(g["edges"], [])
+        self.assertNotIn("cycle", cats(g))
+
+    def test_subtask_blocks_own_parents_epic_adds_no_edges(self):
+        snap = self.own_epic_snapshot()
+        snap["issues"]["FAKE-111"] = issue("FAKE-111", "FAKE-11", "Sub-task", blocks=["FAKE-10"])
+        snap["issues"]["FAKE-11"]["subtasks"] = ["FAKE-111"]
+        self.assertEqual(build(snap, TABLE)["edges"], [])
+
+    def test_unit_blocks_unrelated_epic_lifts_to_all_units(self):
+        snap = self.own_epic_snapshot()
+        snap["issues"]["FAKE-20"] = issue("FAKE-20", "FAKE-1", "Epic")
+        for key in ("FAKE-21", "FAKE-22"):
+            snap["issues"][key] = issue(key, "FAKE-20")
+        snap["issues"]["FAKE-11"]["blocks"] = ["FAKE-20"]
+        self.assertEqual(build(snap, TABLE)["edges"], [["FAKE-11", "FAKE-21"], ["FAKE-11", "FAKE-22"]])
+
     def test_refuses_bug_root(self):
         snap = {"root": "FAKE-1", "issues": {"FAKE-1": issue("FAKE-1", None, "Bug")}}
         with self.assertRaisesRegex(TabletopError, "refused: Bug"):
