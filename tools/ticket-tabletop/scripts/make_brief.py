@@ -49,7 +49,7 @@ def make_brief(dir: Path, key: str) -> dict:
     return {
         "brief_version": BRIEF_VERSION,
         "ticket": {"key": key, "summary": issue.get("summary"), "description": issue.get("description"),
-                   "ac": extract_ac(issue.get("description")),
+                   "points": issue.get("points"), "ac": extract_ac(issue.get("description")),
                    "subtasks": [sub(k) for k in graph["units"][key]["subtasks"]]},
         "catalog": catalog,
         "visible": {cid: visible(state, graph, base, key, cid) for cid in sorted(catalog)},

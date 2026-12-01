@@ -179,7 +179,8 @@ class WorldTests(TabletopTestCase):
         self.assertEqual(brief["repo_hints"], ["fake-infra/main.tf"])
         desc = snap["issues"]["FAKE-2"]["description"]
         self.assertEqual(brief["ticket"], {"key": "FAKE-2", "summary": snap["issues"]["FAKE-2"]["summary"],
-                                           "description": desc, "ac": extract_ac(desc), "subtasks": []})
+                                           "description": desc, "points": snap["issues"]["FAKE-2"].get("points"),
+                                           "ac": extract_ac(desc), "subtasks": []})
         self.assertTrue(brief["ticket"]["ac"])
 
         brief11 = read_json(self.dir / "runs" / "default" / "briefs" / "FAKE-11.json")
