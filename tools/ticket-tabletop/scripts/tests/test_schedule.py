@@ -41,16 +41,29 @@ class ScheduleTests(TabletopTestCase):
         self.assertEqual(out["rows"][1]["utilization"], 1.0)
 
     def test_recommend_threshold(self):
-        g = graph({"A": 5, "B": 5}, [])
-        g["units"]["B"]["points"] = 4.5
-        out = schedule(g, {})
-        self.assertEqual([r["makespan"] for r in out["rows"]], [9.5, 5])
-        self.assertEqual(out["recommended"], 2)
-        g = graph({"A": 10, "B": 9.5, "C": 1}, [("B", "C")])
-        g["units"]["B"]["points"] = 0.5
-        g["units"]["C"]["points"] = 9.0
-        out = schedule(g, {})
-        self.assertEqual([r["makespan"] for r in out["rows"]], [19.5, 10])
+        out = schedule(graph({"A": 9.5, "B": 0.5}), {})
+        self.assertEqual([r["makespan"] for r in out["rows"]], [10, 9.5])
+        self.assertEqual(out["recommended"], 1)
+
+    def test_recommend_exact_boundary(self):
+        out = schedule(graph({"A": 9, "B": 1}), {})
+        self.assertEqual([r["makespan"] for r in out["rows"]], [10, 9])
+        self.assertEqual(out["recommended"], 1)
+
+    def test_float_noise_rounded(self):
+        out = schedule(graph({"A": 0.1, "B": 0.2, "C": 0.3}), {})
+        row = out["rows"][0]
+        self.assertEqual((row["makespan"], row["idle"]), (0.6, 0))
+        self.assertEqual([r["idle"] for r in out["rows"]], [0, 0, 0.3])
+        self.assertNotIn("-", json.dumps([r["idle"] for r in out["rows"]]))
+        for r in out["rows"]:
+            self.assertGreaterEqual(r["idle"], 0)
+
+    def test_collision_canonicalizes_entry_ids(self):
+        state = {"touches": {"A": {"writes": ["E-001"], "uses": []}, "B": {"writes": [], "uses": ["C-007"]}},
+                 "llm": {"matches": [{"entry": "E-001", "catalog_id": "C-007"}]}}
+        out = schedule(graph({"A": 5, "B": 5}), state)
+        self.assertEqual(out["rows"][1]["collisions"], [{"a": "A", "b": "B", "catalog_id": "C-007"}])
 
     def test_recommend_stops_when_gain_below_ten_percent(self):
         g = graph({"A": 10, "B": 1, "C": 1}, [("A", "B"), ("A", "C")])
@@ -87,22 +100,21 @@ class ScheduleTests(TabletopTestCase):
 
     def test_proposed_cycle_skipped(self):
         finding = {"rule": "missing-dependency", "matched_by": "script", "tickets": ["A", "B"],
-                   "affected": [], "fingerprint": "missing-dependency|x|B", "producer": "B"}
+                   "affected": [], "fingerprint": "missing-dependency|x|B"}
         g = graph({"A": 2, "B": 2}, [("A", "B")])
         out = schedule(g, {"findings": [finding]}, with_proposed=True)
         self.assertEqual(out["added_links"], [])
         self.assertEqual(out["skipped_links"], [["B", "A"]])
 
     def test_proposed_ignores_llm_and_non_nodes(self):
-        base = {"rule": "missing-dependency", "tickets": ["A", "Z"], "affected": [], "fingerprint": "m|x|Z",
-                "producer": "Z"}
-        findings = [dict(base, matched_by="script"), dict(base, matched_by="llm", producer="B", tickets=["A", "B"])]
+        base = {"rule": "missing-dependency", "tickets": ["A", "Z"], "affected": [], "fingerprint": "m|x|Z"}
+        findings = [dict(base, matched_by="script"), dict(base, matched_by="llm", tickets=["A", "B"])]
         out = schedule(graph({"A": 2, "B": 2}), {"findings": findings}, with_proposed=True)
         self.assertEqual((out["added_links"], out["skipped_links"]), ([], []))
 
     def test_proposed_reads_affected(self):
         finding = {"rule": "missing-dependency", "matched_by": "script", "tickets": ["B", "A"],
-                   "affected": ["C"], "fingerprint": "m|x|A", "producer": "A"}
+                   "affected": ["C"], "fingerprint": "m|x|A"}
         out = schedule(graph({"A": 2, "B": 2, "C": 2}), {"findings": [finding]}, with_proposed=True)
         self.assertEqual(out["added_links"], [["A", "B"], ["A", "C"]])
         self.assertEqual(out["rows"][0]["makespan"], 6)

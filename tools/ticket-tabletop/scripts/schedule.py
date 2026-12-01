@@ -47,8 +47,8 @@ def _proposed(graph: dict, state: dict, edges: set) -> tuple:
     for f in state.get("findings") or []:
         if f.get("rule") != "missing-dependency" or f.get("matched_by") != "script":
             continue
-        producer = f.get("producer") or f["fingerprint"].rsplit("|", 1)[-1]
-        for x in list(f["tickets"][:1]) + list(f.get("affected") or []):
+        needer, producer = f["tickets"][:2]
+        for x in [needer] + list(f.get("affected") or []):
             wanted.add((producer, x))
     succ: dict = {}
     for a, b in edges:
@@ -118,26 +118,28 @@ def _simulate(n: int, nodes: list, pred: dict, succ: dict, duration: dict, order
     return intervals
 
 
-def _collisions(intervals: dict, touches: dict) -> list:
+def _matches(state: dict) -> dict:
+    return {m["entry"]: m["catalog_id"] for m in (state.get("llm") or {}).get("matches", [])}
+
+
+def _collisions(intervals: dict, touches: dict, matches: dict) -> list:
+    def canon(ids):
+        return {matches.get(i, i) for i in ids or []}
+
     out = []
     keys = sorted(intervals)
     for i, a in enumerate(keys):
         ta = touches.get(a) or {}
-        wa, ua = set(ta.get("writes") or []), set(ta.get("uses") or [])
+        wa, ua = canon(ta.get("writes")), canon(ta.get("uses"))
         for b in keys[i + 1:]:
             (sa, ea), (sb, eb) = intervals[a], intervals[b]
             if not (sa < eb and sb < ea):
                 continue
             tb = touches.get(b) or {}
-            wb, ub = set(tb.get("writes") or []), set(tb.get("uses") or [])
+            wb, ub = canon(tb.get("writes")), canon(tb.get("uses"))
             for cid in sorted((wa & (wb | ub)) | (wb & (wa | ua))):
                 out.append({"a": a, "b": b, "catalog_id": cid})
     return out
-
-
-def _critical_path(nodes: list, succ: dict, duration: dict) -> int:
-    levels = _bottom_levels(nodes, succ, duration)
-    return max(levels.values(), default=0)
 
 
 def schedule(graph: dict, state: dict, max_n: int = 8, with_proposed: bool = False) -> dict:
@@ -163,14 +165,15 @@ def schedule(graph: dict, state: dict, max_n: int = 8, with_proposed: bool = Fal
     total = sum(duration.values())
     cp = max(bottom.values())
     touches = state.get("touches") or {}
+    matches = _matches(state)
 
     for n in range(1, max(1, min(_width(nodes, pred), max_n)) + 1):
         intervals = _simulate(n, nodes, pred, succ, duration, order)
         makespan = max(e for _, e in intervals.values())
         out["rows"].append({
-            "n": n, "makespan": makespan, "idle": n * makespan - total,
+            "n": n, "makespan": round(makespan, 6), "idle": round(n * makespan - total, 6) + 0.0,
             "utilization": round(total / (n * makespan), 4), "critical_path": cp,
-            "collisions": _collisions(intervals, touches), "intervals": intervals,
+            "collisions": _collisions(intervals, touches, matches), "intervals": intervals,
         })
 
     rows = out["rows"]
