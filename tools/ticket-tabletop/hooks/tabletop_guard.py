@@ -212,6 +212,7 @@ def _prior_calls(audit: Path, agent_id) -> int:
 
 def run(settings: Path, stdin_text: str) -> tuple:
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "scripts"))
+    from tabletop_audit import summarize
     from tabletop_lib import chain_append
 
     cfg = load_guard_config(settings)
@@ -222,15 +223,18 @@ def run(settings: Path, stdin_text: str) -> tuple:
     audit = Path(cfg.control_dir) / "guard-audit.jsonl"
     allowed, reason = decide(tool, tool_input, cfg, agent_id=agent_id,
                              prior_calls=_prior_calls(audit, agent_id), cwd=event.get("cwd"))
-    chain_append(audit, {
+    record = {
         "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "tool": tool,
         "agent_id": agent_id,
         "agent_type": event.get("agent_type"),
         "decision": "allow" if allowed else "deny",
         "reason": reason,
-        "input_summary": json.dumps(tool_input, sort_keys=True)[:300],
-    })
+        "input_summary": summarize(tool, tool_input),
+    }
+    if tool in WRITE_TOOLS:
+        record["path"] = tool_input.get("file_path")
+    chain_append(audit, record)
     return allowed, reason
 
 

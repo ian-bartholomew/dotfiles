@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from helpers import SKILL, TabletopTestCase
+from test_guard import write_settings
+
+from tabletop_audit import summarize
+from tabletop_guard import run as guard_run
+from tabletop_lib import chain_append, chain_verify
+from verify_audit import verify
+
+HOOK = SKILL / "hooks" / "tabletop_audit.py"
+VERIFY = SKILL / "scripts" / "verify_audit.py"
+
+
+def write_ledger(path: Path, seqs: list) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for s in seqs:
+        chain_append(path, {"seq": s, "ts": "t", "run": "r"})
+
+
+def allow(tool: str, **extra) -> dict:
+    rec = {"ts": "t", "tool": tool, "agent_id": None, "agent_type": None,
+           "decision": "allow", "reason": "ok", "input_summary": ""}
+    rec.update(extra)
+    return rec
+
+
+class AuditTests(TabletopTestCase):
+    def setUp(self):
+        super().setUp()
+        self.control = self.dir / ".control"
+        self.control.mkdir()
+
+    def test_write_summary_has_no_content(self):
+        s = summarize("Write", {"file_path": "/x/a.json", "content": "SECRET"})
+        self.assertNotIn("SECRET", s)
+        self.assertIn("chars=6", s)
+        self.assertIn("/x/a.json", s)
+
+    def test_agent_and_bash_summary(self):
+        s = summarize("Agent", {"subagent_type": "e", "prompt": "p" * 200})
+        self.assertEqual(s, "e " + "p" * 80)
+        self.assertEqual(len(summarize("Bash", {"command": "x" * 500})), 300)
+
+    def test_audit_hook_appends_chained_line(self):
+        for resp in ({"ok": 1}, {"is_error": True}):
+            event = {"tool_name": "Read", "tool_input": {"file_path": "/a"},
+                     "agent_id": None, "agent_type": None, "tool_response": resp}
+            r = subprocess.run([sys.executable, str(HOOK), "--control", str(self.control)],
+                               input=json.dumps(event).encode(), capture_output=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        audit = self.control / "audit.jsonl"
+        self.assertEqual(chain_verify(audit), (True, None))
+        lines = [json.loads(x) for x in audit.read_text().splitlines()]
+        self.assertEqual([x["status"] for x in lines], ["ok", "error"])
+
+    def test_audit_hook_fails_closed_on_bad_input(self):
+        r = subprocess.run([sys.executable, str(HOOK), "--control", str(self.control)],
+                           input=b"not json", capture_output=True)
+        self.assertEqual(r.returncode, 2)
+
+    def test_guard_records_path_not_content(self):
+        settings = write_settings(self.dir)
+        target = self.dir / "a.json"
+        event = {"tool_name": "Write", "tool_input": {"file_path": str(target), "content": "SECRET"},
+                 "cwd": str(self.dir)}
+        guard_run(settings, json.dumps(event))
+        rec = json.loads((self.control / "guard-audit.jsonl").read_text().splitlines()[0])
+        self.assertNotIn("SECRET", json.dumps(rec))
+        self.assertEqual(rec["path"], str(target))
+
+    def test_verify_pass_on_clean_dir(self):
+        write_ledger(self.dir / "setup-ledger.jsonl", [1, 2, 3])
+        write_ledger(self.dir / "runs" / "r1" / "ledger.jsonl", [1, 2])
+        res = verify(self.dir)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["mutations_allowed"], 0)
+        self.assertEqual(sorted(res["ledgers"]), ["runs/r1/ledger.jsonl", "setup-ledger.jsonl"])
+
+    def test_verify_fails_on_seq_gap(self):
+        write_ledger(self.dir / "setup-ledger.jsonl", [1, 2, 4])
+        res = verify(self.dir)
+        self.assertFalse(res["ok"])
+        self.assertFalse(res["ledgers"]["setup-ledger.jsonl"][0])
+
+    def test_verify_fails_on_seq_repeat(self):
+        write_ledger(self.dir / "setup-ledger.jsonl", [1, 2, 2])
+        self.assertFalse(verify(self.dir)["ok"])
+
+    def test_verify_fails_on_broken_chain(self):
+        audit = self.control / "audit.jsonl"
+        chain_append(audit, {"a": 1})
+        chain_append(audit, {"a": 2})
+        audit.write_text(audit.read_text().replace('"a":1', '"a":9'))
+        res = verify(self.dir)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["chains"]["audit"], [False, 2])
+
+    def test_mutations_allowed_counted(self):
+        chain_append(self.control / "guard-audit.jsonl", allow("Write", path="/etc/x"))
+        res = verify(self.dir)
+        self.assertEqual(res["mutations_allowed"], 1)
+        self.assertFalse(res["ok"])
+
+    def test_inside_dir_write_and_read_mcp_not_counted(self):
+        g = self.control / "guard-audit.jsonl"
+        chain_append(g, allow("Write", path=str(self.dir / "a.json")))
+        chain_append(g, allow("Edit", path=str(self.dir / "sub" / ".." / "b")))
+        chain_append(g, allow("mcp__atlassian__getJiraIssue"))
+        chain_append(g, dict(allow("Write", path="/etc/x"), decision="deny"))
+        res = verify(self.dir)
+        self.assertEqual(res["mutations_allowed"], 0)
+        self.assertTrue(res["ok"], res)
+
+    def test_mcp_exact_match_and_missing_path(self):
+        g = self.control / "guard-audit.jsonl"
+        chain_append(g, allow("mcp__atlassian__editJiraIssue"))
+        chain_append(g, allow("mcp__atlassian__getJiraIssueX"))
+        chain_append(g, allow("mcp__other__getJiraIssue"))
+        chain_append(g, allow("Write"))
+        self.assertEqual(verify(self.dir)["mutations_allowed"], 4)
+
+    def test_outside_path_casefold_and_sibling_prefix(self):
+        g = self.control / "guard-audit.jsonl"
+        chain_append(g, allow("Write", path=str(self.dir).upper() + "/a"))
+        chain_append(g, allow("Write", path=str(self.dir) + "-evil/a"))
+        self.assertEqual(verify(self.dir)["mutations_allowed"], 1)
+
+    def test_project_log_exemption(self):
+        proj = self.root / "projects" / "p" / "tabletops" / "FAKE-1-2026-11-30"
+        proj.mkdir(parents=True)
+        (proj / ".control").mkdir()
+        chain_append(proj / ".control" / "guard-audit.jsonl",
+                     allow("Edit", path=str(proj.parent.parent / "log.md")))
+        chain_append(proj / ".control" / "guard-audit.jsonl",
+                     allow("Edit", path=str(proj.parent.parent / "README.md")))
+        res = verify(proj)
+        self.assertEqual(res["mutations_allowed"], 1)
+
+    def test_stamp_marks_invalid(self):
+        (self.dir / "report.md").write_text("x\nAudit: pending verification\ny\n")
+        audit = self.control / "audit.jsonl"
+        chain_append(audit, {"a": 1})
+        chain_append(audit, {"a": 2})
+        audit.write_text(audit.read_text().replace('"a":1', '"a":9'))
+        r = subprocess.run([sys.executable, str(VERIFY), str(self.dir), "--stamp"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("audit: FAIL", r.stdout)
+        self.assertIn("Audit: AUDIT INVALID (", (self.dir / "report.md").read_text())
+
+    def test_stamp_marks_verified(self):
+        (self.dir / "report.md").write_text("Audit: pending verification\n")
+        r = subprocess.run([sys.executable, str(VERIFY), str(self.dir), "--stamp"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "audit: PASS")
+        self.assertEqual((self.dir / "report.md").read_text(), "Audit: verified\n")
+
+    def test_refuses_dir_outside_base(self):
+        r = subprocess.run([sys.executable, str(VERIFY), "/tmp"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
