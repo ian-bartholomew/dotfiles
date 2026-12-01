@@ -44,16 +44,21 @@ def base_versions(state: dict, baseline: dict, external: dict, kinds, catalog: d
     return base
 
 
+BASE_PRECEDENCE = {"real": 0, "declared-in-code": 1, "external": 2}
+
+
 def _base_visible(graph: dict, versions: list, ticket: str) -> list:
+    """At most one base version: a deployed resource that is also in Terraform is not a collision."""
     direct = {a for a, b in _blocker_pairs(graph) if b == ticket}
-    out = []
+    usable = []
     for v in versions:
         if v["source"] == "external":
-            done = graph["external"].get(v["producer"], {}).get("status_class") == "done"
-            if not done and v["producer"] not in direct:
+            status = graph["external"].get(v["producer"], {}).get("status_class")
+            if status == "void" or (status != "done" and v["producer"] not in direct):
                 continue
-        out.append(v)
-    return out
+        usable.append(v)
+    usable.sort(key=lambda v: (BASE_PRECEDENCE[v["source"]], v["producer"] or ""))
+    return usable[:1]
 
 
 def visible(state: dict, graph: dict, base: dict, ticket: str, catalog_id: str) -> list:

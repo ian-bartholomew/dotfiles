@@ -119,6 +119,34 @@ class WorldTests(TabletopTestCase):
         self.assertEqual(self.see("FAKE-12", SECRET), [])
         self.assertEqual(self.see("FAKE-15", SECRET), [])
 
+    def test_real_beats_declared(self):
+        self.st["versions"][EKS] = [declared(3)]
+        base = base_versions(self.st, BASELINE, EXTERNAL, KINDS, CATALOG)
+        seen = visible(self.st, GRAPH, base, "FAKE-2", EKS)
+        self.assertEqual([v["source"] for v in seen], ["real"])
+
+    def test_cancelled_out_of_tree_hidden(self):
+        snap = copy.deepcopy(SNAPSHOT)
+        snap["issues"]["OUT-5"].update(status_category="done", resolution="Won't Do")
+        graph = build(snap, TABLE)
+        self.assertEqual(graph["external"]["OUT-5"]["status_class"], "void")
+        self.assertIn(["OUT-5", "FAKE-11"], graph["external_edges"])
+        self.assertEqual(visible(self.st, graph, self.base, "FAKE-11", SECRET), [])
+
+    def test_not_found_drop_is_aws_only(self):
+        baseline = copy.deepcopy(BASELINE)
+        baseline["entries"][NAMESPACE] = {"result": "not-found", "account": "dev"}
+        baseline["entries"][SSM_ENDPOINT] = {"result": "not-found", "account": "dev"}
+        base = base_versions(self.st, baseline, EXTERNAL, KINDS, CATALOG)
+        self.assertEqual(visible(self.st, GRAPH, base, "FAKE-2", NAMESPACE), [declared(2)])
+        self.assertEqual(visible(self.st, GRAPH, base, "FAKE-2", SSM_ENDPOINT), [])
+
+    def test_removed_cycle_edge_grants_nothing(self):
+        self.assertIn(["FAKE-22", "FAKE-21"], GRAPH["removed_edges"])
+        deployment = cid("dev/us-east-1/dev-eks/k8s-deployment/fanflow-api")
+        self.sim(deployment, "FAKE-22", 1)
+        self.assertEqual(self.see("FAKE-21", deployment), [])
+
     def test_brief_shape(self):
         snap = copy.deepcopy(SNAPSHOT)
         snap["issues"]["FAKE-11"]["subtasks"] = ["FAKE-111"]
