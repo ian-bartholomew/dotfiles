@@ -184,7 +184,7 @@ def build(snapshot: dict, table) -> dict:
         for b in i.get("blocked_by") or []:
             raw.add((b, k))
 
-    edges, external, findings = set(), {}, []
+    edges, ext_edges, external, findings = set(), set(), {}, []
     pending = []
 
     def ext_entry(key: str, status_class: str, reason: str) -> dict:
@@ -226,12 +226,15 @@ def build(snapshot: dict, table) -> dict:
         if x in unit_set:
             if status[x] == "active":
                 edges.add((x, y))
+            elif status[x] == "done":
+                ext_edges.add((x, y))
             elif status[x] == "void":
                 f("external-risk", "cancelled-blocker", [y, x], f"{y} is blocked by cancelled {x}",
                   f"cancelled-blocker:{x}>{y}")
             continue
         sc = classify_status(issues[x]) if x in issues else "active"
         external.setdefault(x, ext_entry(x, sc, "out-of-tree"))
+        ext_edges.add((x, y))
         if sc == "active":
             f("external-risk", "external-risk", [y, x], f"{y} is blocked by out-of-tree {x}", f"external-risk:{x}>{y}")
         elif sc == "void":
@@ -263,6 +266,7 @@ def build(snapshot: dict, table) -> dict:
     findings.sort(key=lambda x: (x["fingerprint"], x["tickets"]))
     return {"root": root, "units": units, "nodes": nodes, "external": external,
             "edges": sorted([a, b] for a, b in kept), "removed_edges": [list(e) for e in removed],
+            "external_edges": sorted([a, b] for a, b in ext_edges),
             "topo": topo, "critical_path": _critical_path(topo, kept, duration, estimated),
             "link_sparse": link_sparse, "findings": findings}
 

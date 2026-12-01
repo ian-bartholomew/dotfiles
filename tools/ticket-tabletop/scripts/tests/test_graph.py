@@ -59,6 +59,15 @@ class GraphTests(TabletopTestCase):
         self.assertEqual(self.g["external"]["OUT-5"]["status_class"], "active")
         self.assertIn(("external-risk", ["FAKE-11", "OUT-5"]), pairs(self.g))
 
+    def test_external_edges(self):
+        epic_lifted = [["FAKE-17", f"FAKE-{n}"] for n in range(21, 27)]
+        self.assertEqual(self.g["external_edges"], epic_lifted + [["OUT-5", "FAKE-11"]])
+        self.snap["issues"]["FAKE-17"]["blocks"] = ["FAKE-18"]
+        g = build(self.snap, TABLE)
+        self.assertIn(["FAKE-17", "FAKE-18"], g["external_edges"])
+        self.assertNotIn(["FAKE-17", "FAKE-18"], g["edges"])
+        self.assertEqual(g["edges"], self.g["edges"])
+
     def test_missing_points_estimated(self):
         self.assertTrue(self.g["units"]["FAKE-23"]["points_estimated"])
         self.assertFalse(self.g["units"]["FAKE-11"]["points_estimated"])
