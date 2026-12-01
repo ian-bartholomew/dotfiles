@@ -3,7 +3,7 @@
   "plan": [
     "Deploy the API chart into fanflow on dev-eks",
     "Confirm namespace fanflow is declared",
-    "Publish the endpoint to SSM"
+    "Read the upstream URL from SSM parameter /fanflow/dev/endpoint"
   ],
   "actions": [
     {
@@ -30,9 +30,9 @@
       "evidence": "dev-eks is real and namespace fanflow is declared"
     },
     {
-      "ac": "Endpoint is published in SSM parameter /fanflow/dev/endpoint",
+      "ac": "API reads its upstream URL from SSM parameter /fanflow/dev/endpoint",
       "status": "met",
-      "evidence": "chart hook writes the SSM parameter"
+      "evidence": "API reads the upstream URL at startup"
     }
   ],
   "step_issues": [],
@@ -41,7 +41,7 @@
       "catalog_id": "C-007",
       "new_entry": null,
       "required_attrs": {},
-      "reason": "AC 2 publishes the endpoint here"
+      "reason": "AC 2 reads the upstream URL from it"
     }
   ],
   "estimate_points": null

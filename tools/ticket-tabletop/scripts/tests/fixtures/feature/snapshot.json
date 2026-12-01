@@ -27,7 +27,7 @@
     "FAKE-2": {
       "key": "FAKE-2",
       "summary": "Deploy fanflow API to dev-eks",
-      "description": "Deploy the fanflow API into namespace fanflow on cluster dev-eks. Clients find it through SSM parameter /fanflow/dev/endpoint.\n\n## Acceptance Criteria\n- API pods run in namespace fanflow on dev-eks\n- Endpoint is published in SSM parameter /fanflow/dev/endpoint\n",
+      "description": "Deploy the fanflow API into namespace fanflow on cluster dev-eks. The API reads its upstream URL from SSM parameter /fanflow/dev/endpoint.\n\n## Acceptance Criteria\n- API pods run in namespace fanflow on dev-eks\n- API reads its upstream URL from SSM parameter /fanflow/dev/endpoint\n",
       "issuetype": "Story",
       "status": "To Do",
       "status_category": "new",
@@ -261,7 +261,7 @@
       "blocked_by": [
         "FAKE-21"
       ],
-      "points": 2,
+      "points": 3,
       "rank": "0|b30",
       "in_tree": true,
       "fetch_error": null
