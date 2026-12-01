@@ -56,7 +56,7 @@ class IngestTests(TabletopTestCase):
         self.assertIn("dev/us-east-1/-/s3-bucket/x", keys)
 
     def test_external_unknown_catalog_id(self):
-        (self.dir / "catalog.json").write_text(json.dumps({"entries": [{"id": "C-001"}]}))
+        (self.dir / "catalog.json").write_text(json.dumps({"entries": {"C-001": {"kind": "s3-bucket", "key": "dev/us-east-1/-/s3-bucket/x"}}}))
         with self.assertRaises(TabletopError) as cm:
             ingest(self.dir, "external", FEATURE / "external.json")
         self.assertIn("C-012", str(cm.exception))

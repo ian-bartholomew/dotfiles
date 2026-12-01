@@ -171,7 +171,8 @@ def validate_external(data, dir: Path) -> list:
     catalog = read_json(dir / "catalog.json")
     if catalog is None:
         return errors + [f"{dir}/catalog.json is missing"]
-    ids = {e.get("id") for e in catalog.get("entries", []) if isinstance(e, dict)}
+    entries = catalog.get("entries") if isinstance(catalog, dict) else None
+    ids = set(entries) if isinstance(entries, dict) else set()
     for i, out in enumerate(outputs):
         where = f"outputs[{i}]"
         if not isinstance(out, dict):
