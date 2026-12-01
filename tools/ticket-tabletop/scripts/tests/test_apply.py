@@ -146,6 +146,8 @@ class ApplyTests(TabletopTestCase):
             "estimate is NaN": bad("FAKE-11", lambda r: r.update(estimate_points=float("nan"))),
             "estimate is Infinity": bad("FAKE-11", lambda r: r.update(estimate_points=float("inf"))),
             "estimate is a bool": bad("FAKE-11", lambda r: r.update(estimate_points=True)),
+            "estimate is a huge int": bad("FAKE-11", lambda r: r.update(estimate_points=10 ** 400)),
+            "estimate above the cap": bad("FAKE-11", lambda r: r.update(estimate_points=1001)),
         }
         for name, (key, r) in cases.items():
             with self.subTest(name):

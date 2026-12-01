@@ -15,6 +15,7 @@ RUN = "default"
 ACTIONS = ("create", "modify", "use", "exists")
 AC_STATUSES = ("met", "unmet", "unverifiable")
 STEP_KINDS = ("gap", "incorrect")
+MAX_ESTIMATE = 1000
 USAGE = "usage: apply_result.py <dir> <KEY> (<results.json> | --sim-failed <reason>)"
 
 
@@ -91,8 +92,9 @@ def validate(result, key: str, graph: dict, known: set, kinds) -> None:
                 errors.append(f"{where}: kind {s.get('kind')!r} is not gap or incorrect")
         est = result.get("estimate_points")
         if est is not None and (isinstance(est, bool) or not isinstance(est, (int, float))
-                                or not math.isfinite(est) or est < 0):
-            errors.append("estimate_points must be a finite non-negative number or null")
+                                or (isinstance(est, float) and not math.isfinite(est))
+                                or not 0 <= est <= MAX_ESTIMATE):
+            errors.append(f"estimate_points must be a number from 0 to {MAX_ESTIMATE}, or null")
     if errors:
         raise TabletopError("result rejected, nothing written:\n" + "\n".join(f"  {e}" for e in errors))
 
