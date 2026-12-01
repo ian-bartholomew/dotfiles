@@ -1,0 +1,126 @@
+{
+  "run": 2,
+  "epic": "FAKE-1",
+  "entries": [
+    {
+      "kind": "kafka-topic",
+      "key": "dev/us-east-1/dev-msk/kafka-topic/fanflow-events",
+      "description": "Ingest event topic",
+      "mentioned_by": [
+        "FAKE-17",
+        "FAKE-18"
+      ],
+      "declared": null
+    },
+    {
+      "kind": "k8s-namespace",
+      "key": "dev/us-east-1/dev-eks/k8s-namespace/fanflow",
+      "description": "Fanflow namespace on dev-eks",
+      "mentioned_by": [
+        "FAKE-2"
+      ],
+      "declared": null
+    },
+    {
+      "kind": "k8s-deployment",
+      "key": "dev/us-east-1/dev-eks/k8s-deployment/fanflow-consumer",
+      "description": "Fanflow-consumer deployment",
+      "mentioned_by": [
+        "FAKE-23"
+      ],
+      "declared": null
+    },
+    {
+      "kind": "k8s-deployment",
+      "key": "dev/us-east-1/dev-eks/k8s-deployment/fanflow-api",
+      "description": "Fanflow-api processor deployment",
+      "mentioned_by": [
+        "FAKE-21",
+        "FAKE-22"
+      ],
+      "declared": null
+    },
+    {
+      "kind": "vpc",
+      "key": "dev/us-east-1/-/vpc/dev-core",
+      "description": "Core dev VPC",
+      "mentioned_by": [
+        "FAKE-14"
+      ],
+      "declared": null
+    },
+    {
+      "kind": "ssm-parameter",
+      "key": "dev/us-east-1/-/ssm-parameter//fanflow/dev/endpoint",
+      "description": "Published fanflow API endpoint",
+      "mentioned_by": [
+        "FAKE-2"
+      ],
+      "declared": {
+        "evidence": "fake-infra/main.tf:3"
+      }
+    },
+    {
+      "kind": "secret",
+      "key": "dev/us-east-1/-/secret/dev/fanflow/api-key",
+      "description": "Partner API key",
+      "mentioned_by": [
+        "FAKE-11",
+        "FAKE-12"
+      ],
+      "declared": null
+    },
+    {
+      "kind": "s3-bucket",
+      "key": "dev/us-east-1/-/s3-bucket/dev-events",
+      "description": "Processed events bucket",
+      "mentioned_by": [
+        "FAKE-11",
+        "FAKE-15",
+        "FAKE-16",
+        "FAKE-24"
+      ],
+      "declared": null
+    },
+    {
+      "kind": "s3-bucket",
+      "key": "dev/us-east-1/-/s3-bucket/${env}-fanflow-raw",
+      "description": "Raw event landing bucket",
+      "mentioned_by": [
+        "FAKE-12",
+        "FAKE-13"
+      ],
+      "declared": null
+    },
+    {
+      "kind": "iam-role",
+      "key": "dev/us-east-1/-/iam-role/dev-fanflow-writer",
+      "description": "Role the ingest and writer jobs assume",
+      "mentioned_by": [
+        "FAKE-13",
+        "FAKE-24",
+        "FAKE-25",
+        "FAKE-26"
+      ],
+      "declared": null
+    },
+    {
+      "kind": "eks-cluster",
+      "key": "dev/us-east-1/-/eks-cluster/dev-eks",
+      "description": "Shared dev EKS cluster",
+      "mentioned_by": [
+        "FAKE-2"
+      ],
+      "declared": null
+    },
+    {
+      "kind": "datadog-monitor",
+      "key": "dev/us-east-1/-/datadog-monitor/fanflow-api-errors",
+      "description": "Error-rate monitor for fanflow-api",
+      "mentioned_by": [
+        "FAKE-22"
+      ],
+      "declared": null
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+# Closed list of artifact kinds.
+# name<TAB>domain<TAB>case<TAB>lookup
+# domain: aws|k8s|kafka|process|other. case: ci lowercases the name, cs keeps it.
+# lookup: service:Operation:param:value-template for the baseline, or - for none.
+s3-bucket	aws	ci	s3api:HeadBucket:bucket:{name}
+iam-role	aws	cs	iam:GetRole:role-name:{name}
+iam-policy	aws	cs	-
+kms-key	aws	cs	kms:DescribeKey:key-id:alias/{name}
+vpc	aws	cs	ec2:DescribeVpcs:filters:Name=tag:Name,Values={name}
+security-group	aws	cs	-
+eks-cluster	aws	cs	eks:DescribeCluster:name:{name}
+rds-instance	aws	ci	rds:DescribeDBInstances:db-instance-identifier:{name}
+secret	aws	cs	secretsmanager:DescribeSecret:secret-id:{name}
+ssm-parameter	aws	cs	ssm:DescribeParameters:parameter-filters:Key=Name,Values={name}
+route53-record	aws	ci	-
+msk-cluster	aws	cs	-
+kafka-topic	kafka	cs	-
+k8s-namespace	k8s	ci	-
+k8s-deployment	k8s	ci	-
+helm-release	k8s	ci	-
+argocd-app	k8s	ci	-
+github-repo	other	ci	-
+ci-pipeline	other	cs	-
+datadog-monitor	other	cs	-
+config-value	other	cs	-
+service-endpoint	other	ci	-
+runbook	process	cs	-
+access-approval	process	cs	-
+rollout-plan	process	cs	-
+data-migration	process	cs	-

@@ -1,0 +1,18 @@
+{
+  "outputs": [
+    {
+      "ticket": "FAKE-17",
+      "catalog_id": "C-012",
+      "attrs": {
+        "partitions": 6
+      },
+      "basis": "ac"
+    },
+    {
+      "ticket": "OUT-5",
+      "catalog_id": "C-006",
+      "attrs": {},
+      "basis": "summary"
+    }
+  ]
+}

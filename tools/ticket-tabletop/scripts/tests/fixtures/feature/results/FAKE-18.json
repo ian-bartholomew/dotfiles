@@ -1,0 +1,26 @@
+{
+  "ticket": "FAKE-18",
+  "plan": [
+    "Add a Kafka producer for fanflow-events"
+  ],
+  "actions": [
+    {
+      "step": 1,
+      "action": "use",
+      "catalog_id": "C-012",
+      "new_entry": null,
+      "attrs": {},
+      "evidence": null
+    }
+  ],
+  "ac_results": [
+    {
+      "ac": "Ingest publishes to fanflow-events",
+      "status": "met",
+      "evidence": "producer writes to the topic"
+    }
+  ],
+  "step_issues": [],
+  "needs": [],
+  "estimate_points": null
+}

@@ -1,0 +1,40 @@
+{
+  "ticket": "FAKE-11",
+  "plan": [
+    "Create bucket dev-events",
+    "Wire the ingest client to the partner API key"
+  ],
+  "actions": [
+    {
+      "step": 1,
+      "action": "create",
+      "catalog_id": "C-005",
+      "new_entry": null,
+      "attrs": {},
+      "evidence": null
+    },
+    {
+      "step": 2,
+      "action": "use",
+      "catalog_id": "C-006",
+      "new_entry": null,
+      "attrs": {},
+      "evidence": null
+    }
+  ],
+  "ac_results": [
+    {
+      "ac": "Bucket dev-events exists in dev",
+      "status": "met",
+      "evidence": "bucket created"
+    },
+    {
+      "ac": "Ingest client reads secret dev/fanflow/api-key",
+      "status": "met",
+      "evidence": "secret visible from OUT-5"
+    }
+  ],
+  "step_issues": [],
+  "needs": [],
+  "estimate_points": null
+}

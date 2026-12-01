@@ -4,9 +4,11 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 SKILL_NAME = "ticket-tabletop:ticket-tabletop"
 ENGINEER = "ticket-tabletop:tabletop-engineer"
@@ -174,3 +176,147 @@ class Ledger:
             if committed is None or apply_id is None or apply_id in committed:
                 out.append(rec)
         return out
+
+
+DOMAINS = {"aws", "k8s", "kafka", "process", "other"}
+SEVERITIES = {"blocker", "major", "minor"}
+VOID_RESOLUTIONS = {"won't do", "wont do", "cancelled", "canceled", "duplicate", "won't fix"}
+AC_HEADINGS = {"ac", "acceptance criteria", "definition of done"}
+
+
+class Kind(NamedTuple):
+    name: str
+    domain: str
+    case: str
+    lookup: str
+
+
+def _table_rows(path: Path, width: int) -> list:
+    rows = []
+    for n, line in enumerate(Path(path).read_text().splitlines(), start=1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = line.split("\t")
+        if len(cols) != width or not all(c.strip() for c in cols):
+            raise TabletopError(f"{path}:{n}: expected {width} tab-separated columns")
+        rows.append([c.strip() for c in cols])
+    return rows
+
+
+def load_kinds(skill: Path) -> dict:
+    path = Path(skill) / "kinds.txt"
+    kinds = {}
+    for name, domain, case, lookup in _table_rows(path, 4):
+        if domain not in DOMAINS or case not in ("ci", "cs"):
+            raise TabletopError(f"{path}: bad domain or case for {name}")
+        kinds[name] = Kind(name, domain, case, lookup)
+    return kinds
+
+
+def _split_key(key: str) -> list:
+    # The name is the remainder after four separators, so names like secret paths keep their slashes.
+    parts = [p.strip() for p in key.strip().split("/", 4)]
+    if len(parts) != 5 or not all(parts):
+        raise TabletopError(f"malformed key {key!r}: want account/region/scope/kind/name")
+    return parts
+
+
+def normalize_key(key: str, kinds) -> str:
+    account, region, scope, kind, name = _split_key(key)
+    kind = kind.lower()
+    if kind not in kinds:
+        raise TabletopError(f"unknown kind {kind!r} in key {key!r}")
+    if kinds[kind].case == "ci":
+        name = name.lower()
+    return "/".join([account.lower(), region.lower(), scope, kind, name])
+
+
+def expand_template(key: str) -> str | None:
+    account, region = _split_key(key)[:2]
+    out = key.replace("${env}", account).replace("${region}", region)
+    return None if "${" in out else out
+
+
+_MD_HEADING = re.compile(r"^#{1,6}\s+(.*?)[\s#]*$")
+_WIKI_HEADING = re.compile(r"^h[1-6]\.\s+(.*)$")
+_BOLD_LINE = re.compile(r"^(?:\*\*(.+?)\*\*|__(.+?)__|\*(\S(?:.*\S)?)\*):?$")
+_ITEM = re.compile(r"^(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?(.*\S)")
+_BARE_CHECKBOX = re.compile(r"^\[[ xX]\]\s+(.*\S)")
+
+
+def _heading_text(line: str) -> str | None:
+    for pattern in (_MD_HEADING, _WIKI_HEADING, _BOLD_LINE):
+        m = pattern.match(line)
+        if m:
+            return next(g for g in m.groups() if g is not None)
+    return None
+
+
+def _heading_is_ac(text: str) -> bool:
+    return " ".join(text.replace(":", " ").split()).lower() in AC_HEADINGS
+
+
+def extract_ac(description: str | None) -> list | None:
+    if not description:
+        return None
+    items = None
+    for raw in description.splitlines():
+        line = raw.strip()
+        heading = _heading_text(line)
+        if heading is not None:
+            if items is not None:
+                break
+            if _heading_is_ac(heading):
+                items = []
+            continue
+        if items is None:
+            continue
+        m = _ITEM.match(line) or _BARE_CHECKBOX.match(line)
+        if m:
+            items.append(m.group(1).strip())
+    return items
+
+
+def classify_status(issue: dict) -> str:
+    if issue.get("status_category") != "done":
+        return "active"
+    if (issue.get("resolution") or "").strip().lower() in VOID_RESOLUTIONS:
+        return "void"
+    return "done"
+
+
+def load_severity(skill: Path) -> dict:
+    path = Path(skill) / "severity.txt"
+    table = {}
+    for rule, severity in _table_rows(path, 2):
+        if severity not in SEVERITIES:
+            raise TabletopError(f"{path}: bad severity {severity!r} for {rule}")
+        table[rule] = severity
+    return table
+
+
+def severity_for(rule: str, table) -> str:
+    if rule not in table:
+        raise TabletopError(f"no severity for rule {rule!r}")
+    return table[rule]
+
+
+def fingerprint(category: str, subject: str, producer: str | None) -> str:
+    return f"{category}|{subject}|{producer or '-'}"
+
+
+def make_finding(category, rule, tickets, detail, *, subject, producer=None, affected=(), evidence=(),
+                 matched_by="script", table) -> dict:
+    return {
+        "fingerprint": fingerprint(category, subject, producer),
+        "category": category,
+        "rule": rule,
+        "severity": severity_for(rule, table),
+        "severity_basis": "points",
+        "tickets": list(tickets),
+        "affected": list(affected),
+        "evidence": list(evidence),
+        "matched_by": matched_by,
+        "detail": detail,
+        "draft_fix": None,
+    }

@@ -1,0 +1,39 @@
+{
+  "ticket": "FAKE-12",
+  "plan": [
+    "Point ingest at the raw landing bucket",
+    "Call the partner API with the stored key"
+  ],
+  "actions": [
+    {
+      "step": 1,
+      "action": "use",
+      "catalog_id": "C-004",
+      "new_entry": null,
+      "attrs": {},
+      "evidence": null
+    }
+  ],
+  "ac_results": [
+    {
+      "ac": "Raw events land in ${env}-fanflow-raw",
+      "status": "met",
+      "evidence": "writes go to the raw bucket"
+    },
+    {
+      "ac": "Partner API calls use secret dev/fanflow/api-key",
+      "status": "met",
+      "evidence": "key read at startup"
+    }
+  ],
+  "step_issues": [],
+  "needs": [
+    {
+      "catalog_id": "C-006",
+      "new_entry": null,
+      "required_attrs": {},
+      "reason": "AC 2 calls the partner API with this key"
+    }
+  ],
+  "estimate_points": null
+}

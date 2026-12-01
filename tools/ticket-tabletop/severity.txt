@@ -1,0 +1,17 @@
+# rule<TAB>severity (blocker|major|minor)
+missing-ticket-critical	blocker
+cycle	blocker
+cancelled-blocker	blocker
+missing-ticket	major
+missing-dependency	major
+incorrect-ac	major
+incorrect-step	major
+declared-not-deployed	major
+collision-risk	major
+external-risk	major
+sim-failed	major
+gap-unverifiable	major
+gap	minor
+hygiene	minor
+declared-not-verified	minor
+couldnt-verify	minor

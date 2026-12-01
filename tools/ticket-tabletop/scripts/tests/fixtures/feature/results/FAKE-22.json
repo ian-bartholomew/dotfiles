@@ -1,0 +1,36 @@
+{
+  "ticket": "FAKE-22",
+  "plan": [
+    "Create monitor fanflow-api-errors on the fanflow-api deployment"
+  ],
+  "actions": [
+    {
+      "step": 1,
+      "action": "use",
+      "catalog_id": "C-009",
+      "new_entry": null,
+      "attrs": {},
+      "evidence": null
+    },
+    {
+      "step": 1,
+      "action": "create",
+      "catalog_id": "C-001",
+      "new_entry": null,
+      "attrs": {
+        "threshold": "1%"
+      },
+      "evidence": null
+    }
+  ],
+  "ac_results": [
+    {
+      "ac": "Monitor fanflow-api-errors alerts on error rate above 1%",
+      "status": "met",
+      "evidence": "monitor alerts above 1%"
+    }
+  ],
+  "step_issues": [],
+  "needs": [],
+  "estimate_points": null
+}
