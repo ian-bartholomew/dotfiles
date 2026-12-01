@@ -28,4 +28,9 @@ class TabletopTestCase(unittest.TestCase):
             os.environ.pop("TABLETOP_WORK_ROOT", None)
         else:
             os.environ["TABLETOP_WORK_ROOT"] = self._old_root
+        for dirpath, dirnames, _ in os.walk(self.root):
+            for name in dirnames:
+                full = os.path.join(dirpath, name)
+                if not os.path.islink(full):
+                    os.chmod(full, 0o755)
         shutil.rmtree(self.root, ignore_errors=True)

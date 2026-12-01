@@ -25,13 +25,27 @@ def mode(p: Path) -> int:
 
 
 class FakeRunner:
-    def __init__(self):
+    def __init__(self, help_text="usage: claude --restricted", sts=None, session_rc=0):
         self.calls = []
+        self.help_text = help_text
+        self.sts = list(sts or [])
+        self.session_rc = session_rc
 
     def __call__(self, argv, **kw):
         self.calls.append(argv)
-        out = "usage: claude --restricted" if argv[-1:] == ["--help"] else "Audit: verified"
-        return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+        if argv[-1:] == ["--help"]:
+            return subprocess.CompletedProcess(argv, 0, stdout=self.help_text, stderr="")
+        if argv[:3] == ["aws", "sts", "get-caller-identity"]:
+            rc, out = self.sts.pop(0)
+            return subprocess.CompletedProcess(argv, rc, stdout=out, stderr="boom")
+        if argv[:3] == ["aws", "sso", "login"]:
+            return subprocess.CompletedProcess(argv, 0)
+        if "verify_audit.py" in " ".join(argv):
+            return subprocess.CompletedProcess(argv, 0, stdout="Audit: verified", stderr="")
+        return subprocess.CompletedProcess(argv, self.session_rc)
+
+
+IDENT = (0, json.dumps({"Account": "123", "Arn": "arn:aws:iam::123:role/x"}))
 
 
 class ParseTests(TabletopTestCase):
@@ -40,6 +54,10 @@ class ParseTests(TabletopTestCase):
 
     def test_bad_project_refused(self):
         self.assertRaises(TabletopError, parse_args, ["FAKE-1", "--project", "No_Caps"])
+
+    def test_trailing_newline_refused(self):
+        self.assertRaises(TabletopError, parse_args, ["FAKE-1\n"])
+        self.assertRaises(TabletopError, parse_accounts, "dev=fes-dev\n")
 
     def test_missing_project_refused(self):
         self.assertRaises(TabletopError, parse_args, ["FAKE-1", "--project", "nope"])
@@ -104,6 +122,22 @@ class SettingsTests(TabletopTestCase):
         self.assertEqual(len(entries), 2)
         self.assertTrue(all(h["onFailure"] == "block" for h in entries))
 
+    def test_settings_path_with_quote_stays_valid_json(self):
+        weird = self.root / 'a"b\\c'
+        allow = render_settings(TEMPLATE, weird, SKILL, None)["permissions"]["allow"]
+        self.assertIn(f"Read(/{weird}/**)", allow)
+
+    def test_settings_denies(self):
+        deny = render_settings(TEMPLATE, self.dir, SKILL, None)["permissions"]["deny"]
+        for rule in ("mcp__plugin_fbg-core_atlassian", "mcp__claude_ai_*", "mcp__atlassian__execute*"):
+            self.assertIn(rule, deny)
+        for tool in ("Write", "Edit"):
+            for name in (".control/**", ".claude/**", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"):
+                self.assertIn(f"{tool}(/{self.dir}/{name})", deny)
+
+    def test_restricted_word_boundary(self):
+        self.assertEqual(restricted_flags("--restricted-foo"), ["--setting-sources", "project,local"])
+
     def test_settings_project_rules(self):
         proj = self.root / "projects" / "p1"
         allow = render_settings(TEMPLATE, self.dir, SKILL, proj)["permissions"]["allow"]
@@ -148,7 +182,7 @@ class MainTests(TabletopTestCase):
         rc, runner = self.run_main()
         d = base / "FAKE-1-2026-11-30"
         self.assertEqual(rc, 0)
-        self.assertEqual(runner.calls, [])
+        self.assertEqual(len(runner.calls), 1)
         self.assertEqual(mode(d / ".control"), 0o555)
         for name in ("tabletop-settings.json", "mcp.json", "accounts.json"):
             self.assertEqual(mode(d / ".control" / name), 0o444)
@@ -200,6 +234,101 @@ class MainTests(TabletopTestCase):
         self.assertEqual(runner.calls[1][1], "--restricted")
         self.assertTrue(runner.calls[2][-2:] == [str(self.root / "tabletops/FAKE-1-2026-11-30"), "--stamp"])
 
+    def test_session_failure_propagates_and_still_verifies(self):
+        runner = FakeRunner(session_rc=3)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            rc = main(["FAKE-1"], runner=runner, now=NOW)
+        self.assertEqual(rc, 3)
+        self.assertIn("--stamp", runner.calls[-1])
+
+    def test_fallback_flags_through_main(self):
+        (self.root / "tabletops" / "FAKE-1-2026-11-30").rmdir()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            main(["FAKE-1", "--dry-run"], runner=FakeRunner(help_text="usage: claude"), now=NOW)
+        self.assertIn("--setting-sources project,local", buf.getvalue())
+        self.assertNotIn("--restricted", buf.getvalue())
+
+    def test_aws_login_retry_succeeds(self):
+        (self.root / "tabletops" / "FAKE-1-2026-11-30").rmdir()
+        runner = FakeRunner(sts=[(1, ""), IDENT])
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = main(["FAKE-1", "--accounts", "dev=fes-dev"], runner=runner, now=NOW)
+        self.assertEqual(rc, 0)
+        self.assertEqual(sum(1 for c in runner.calls if c[:3] == ["aws", "sso", "login"]), 1)
+        acc = json.loads((self.root / "tabletops/FAKE-1-2026-11-30/.control/accounts.json").read_text())
+        self.assertEqual(acc["accounts"]["dev"]["account_id"], "123")
+
+    def test_aws_two_failures_exit_2_and_no_dir(self):
+        (self.root / "tabletops" / "FAKE-1-2026-11-30").rmdir()
+        runner = FakeRunner(sts=[(1, ""), (1, "")])
+        with contextlib.redirect_stderr(io.StringIO()):
+            rc = main(["FAKE-1", "--accounts", "dev=fes-dev"], runner=runner, now=NOW)
+        self.assertEqual(rc, 2)
+        self.assertEqual(sum(1 for c in runner.calls if c[:3] == ["aws", "sso", "login"]), 1)
+        self.assertFalse((self.root / "tabletops/FAKE-1-2026-11-30").exists())
+
+    def test_aws_bad_output_exit_2(self):
+        runner = FakeRunner(sts=[(0, "not json")])
+        with contextlib.redirect_stderr(io.StringIO()):
+            rc = main(["FAKE-1", "--accounts", "dev=fes-dev"], runner=runner, now=NOW)
+        self.assertEqual(rc, 2)
+
+    def test_missing_binary_exit_2(self):
+        def runner(argv, **kw):
+            raise FileNotFoundError(argv[0])
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            rc = main(["FAKE-1", "--dry-run"], runner=runner, now=NOW)
+        self.assertEqual(rc, 2)
+
+    def test_resume_without_tty_exit_2(self):
+        import unittest.mock as mock
+
+        d = self.root / "tabletops" / "FAKE-1-2026-11-30"
+        (d / "state.json").write_text('{"status": "in-progress"}')
+        with mock.patch("builtins.input", side_effect=EOFError), contextlib.redirect_stderr(io.StringIO()):
+            rc = main(["FAKE-1", "--dry-run"], runner=FakeRunner(), now=NOW)
+        self.assertEqual(rc, 2)
+
+    def test_snapshot_refused_on_resume(self):
+        d = self.root / "tabletops" / "FAKE-1-2026-11-30"
+        (d / "state.json").write_text('{"status": "in-progress"}')
+        snap = self.root / "snap.json"
+        snap.write_text("{}")
+        with contextlib.redirect_stderr(io.StringIO()):
+            rc = main(["FAKE-1", "--dry-run", "--resume", "yes", "--snapshot", str(snap)], runner=FakeRunner(), now=NOW)
+        self.assertEqual(rc, 2)
+        self.assertFalse((d / "snapshot-input.json").exists())
+
+    def test_snapshot_same_file_exit_2(self):
+        d = self.root / "tabletops" / "FAKE-1-2026-11-30"
+        d.rmdir()
+        self.run_main()
+        snap = d / "snapshot-input.json"
+        snap.write_text("{}")
+        os.chmod(d / ".control", 0o755)
+        with contextlib.redirect_stderr(io.StringIO()):
+            rc = main(["FAKE-1", "--dry-run", "--resume", "yes", "--snapshot", str(snap)], runner=FakeRunner(), now=NOW)
+        self.assertEqual(rc, 2)
+
+    def test_project_config_files_refuse_launch(self):
+        for name, make in ((".claude", Path.mkdir), (".mcp.json", Path.write_text), ("CLAUDE.md", Path.write_text),
+                           ("CLAUDE.local.md", Path.write_text)):
+            with self.subTest(name=name):
+                d = self.root / "tabletops" / "FAKE-1-2026-11-30"
+                (d / "state.json").write_text('{"status": "in-progress"}')
+                target = d / name
+                make(target) if name == ".claude" else make(target, "x")
+                for flags in ("usage: claude --restricted", "usage: claude"):
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        rc = main(["FAKE-1", "--dry-run", "--resume", "yes"], runner=FakeRunner(help_text=flags), now=NOW)
+                    self.assertEqual(rc, 2)
+                if name == ".claude":
+                    target.rmdir()
+                else:
+                    target.unlink()
+
     def test_guard_loads_rendered_settings(self):
         (self.root / "tabletops" / "FAKE-1-2026-11-30").rmdir()
         self.run_main()
@@ -209,6 +338,13 @@ class MainTests(TabletopTestCase):
             cfg.mcp_allowed, {"mcp__atlassian__getJiraIssue", "mcp__atlassian__searchJiraIssuesUsingJql"}
         )
         self.assertEqual(cfg.agent_types, {ENGINEER})
+        d = str(self.root / "tabletops/FAKE-1-2026-11-30")
+        self.assertIn(d + "/.control", cfg.denied_roots)
+        self.assertIn(os.path.realpath(os.path.expanduser("~/dev")), cfg.read_roots)
+        self.assertIn(os.path.realpath(os.path.expanduser("~/Documents/Work/wiki")), cfg.read_roots)
+        for glob in ("**/.env*", "**/*.tfstate*", "**/*.tfvars", "**/.terraform/**", "**/*.pem", "**/*.key",
+                     "**/*secret*", "**/*credentials*", "**/.git-credentials", "**/.npmrc"):
+            self.assertIn(glob, cfg.secret_globs)
         self.assertIn(str(self.root / "tabletops/FAKE-1-2026-11-30"), cfg.write_roots)
 
 

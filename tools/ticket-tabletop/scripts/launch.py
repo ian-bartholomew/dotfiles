@@ -43,10 +43,10 @@ def parse_args(argv: list) -> argparse.Namespace:
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--resume", choices=["ask", "yes", "no"], default="ask")
     args = p.parse_args(argv)
-    if not KEY_RE.match(args.key):
+    if not KEY_RE.fullmatch(args.key):
         raise TabletopError(f"bad ticket key: {args.key}")
     if args.project is not None:
-        if not NAME_RE.match(args.project):
+        if not NAME_RE.fullmatch(args.project):
             raise TabletopError(f"bad project name: {args.project}")
         if not (work_root() / "projects" / args.project).is_dir():
             raise TabletopError(f"project not found: {args.project}")
@@ -61,7 +61,7 @@ def parse_accounts(spec: str | None) -> dict:
         if not item:
             continue
         name, sep, profile = item.partition("=")
-        if not sep or not NAME_RE.match(name) or not PROFILE_RE.match(profile):
+        if not sep or not NAME_RE.fullmatch(name) or not PROFILE_RE.fullmatch(profile):
             raise TabletopError(f"bad account spec: {item}")
         accounts[name] = profile
     return accounts
@@ -74,7 +74,10 @@ def pick_dir(base: Path, key: str, now: datetime, resume: str) -> tuple:
     state = read_json(dir / "state.json", {}) or {}
     if state.get("status") == "in-progress":
         if resume == "ask":
-            reply = input(f"{dir} is in progress. Resume it? [y/N] ")
+            try:
+                reply = input(f"{dir} is in progress. Resume it? [y/N] ")
+            except EOFError:
+                raise TabletopError(f"{dir} is in progress; pass --resume yes or no (no terminal to ask)")
             resume = "yes" if reply.strip().lower() in ("y", "yes") else "no"
         if resume == "yes":
             return dir, True
@@ -84,8 +87,20 @@ def pick_dir(base: Path, key: str, now: datetime, resume: str) -> tuple:
     return fresh, False
 
 
+def _substitute(node, tokens: dict):
+    if isinstance(node, str):
+        for token, value in tokens.items():
+            node = node.replace(token, value)
+        return node
+    if isinstance(node, list):
+        return [_substitute(n, tokens) for n in node]
+    if isinstance(node, dict):
+        return {k: _substitute(v, tokens) for k, v in node.items()}
+    return node
+
+
 def render_settings(template: str, dir: Path, skill_real: Path, project_dir: Path | None) -> dict:
-    settings = json.loads(template.replace("@DIR@", str(dir)).replace("@SKILL@", str(skill_real)))
+    settings = _substitute(json.loads(template), {"@DIR@": str(dir), "@SKILL@": str(skill_real)})
     perms = settings["permissions"]
     perms["allow"] += [f"Bash(python3 {skill_real}/scripts/{name}.py *)" for name in SESSION_SCRIPTS]
     perms["allow"] += [f"mcp__atlassian__{tool}" for tool in ATLASSIAN_READ_TOOLS]
@@ -96,7 +111,7 @@ def render_settings(template: str, dir: Path, skill_real: Path, project_dir: Pat
 
 
 def restricted_flags(help_text: str) -> list:
-    if "--restricted" in help_text:
+    if re.search(r"(?<![\w-])--restricted(?![\w-])", help_text):
         return ["--restricted"]
     return ["--setting-sources", "project,local"]
 
@@ -119,6 +134,22 @@ def build_argv(claude: str, dir: Path, key: str, flags: list, project: str | Non
     ]
 
 
+def _exec(runner, cmd: list, **kw):
+    try:
+        return runner(cmd, **kw)
+    except FileNotFoundError:
+        raise TabletopError(f"{cmd[0]} not found on PATH")
+
+
+PROTECTED_NAMES = [".claude", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"]
+
+
+def refuse_project_config(dir: Path) -> None:
+    found = [n for n in PROTECTED_NAMES if os.path.lexists(dir / n)]
+    if found:
+        raise TabletopError(f"{dir} contains {', '.join(found)}; remove it before launching")
+
+
 def lookup_accounts(accounts: dict, dry_run: bool, runner) -> dict:
     result = {}
     for name, profile in accounts.items():
@@ -126,14 +157,17 @@ def lookup_accounts(accounts: dict, dry_run: bool, runner) -> dict:
             result[name] = {"profile": profile, "account_id": "dry-run", "arn": "dry-run"}
             continue
         cmd = ["aws", "sts", "get-caller-identity", "--profile", profile, "--output", "json"]
-        proc = runner(cmd, capture_output=True, text=True)
+        proc = _exec(runner, cmd, capture_output=True, text=True)
         if proc.returncode != 0:
-            runner(["aws", "sso", "login", "--profile", profile])
-            proc = runner(cmd, capture_output=True, text=True)
+            _exec(runner, ["aws", "sso", "login", "--profile", profile])
+            proc = _exec(runner, cmd, capture_output=True, text=True)
         if proc.returncode != 0:
-            raise TabletopError(f"aws profile {profile} is not usable: {proc.stderr.strip()}")
-        ident = json.loads(proc.stdout)
-        result[name] = {"profile": profile, "account_id": ident["Account"], "arn": ident["Arn"]}
+            raise TabletopError(f"aws profile {profile} is not usable: {(proc.stderr or '').strip()}")
+        try:
+            ident = json.loads(proc.stdout)
+            result[name] = {"profile": profile, "account_id": ident["Account"], "arn": ident["Arn"]}
+        except (ValueError, KeyError, TypeError):
+            raise TabletopError(f"unexpected aws output for profile {profile}")
     return result
 
 
@@ -156,7 +190,10 @@ def prepare_dir(dir: Path, resume: bool, args, settings: dict, accounts: dict, n
     snapshot = None
     if args.snapshot:
         snapshot = dir / "snapshot-input.json"
-        shutil.copyfile(args.snapshot, snapshot)
+        try:
+            shutil.copyfile(args.snapshot, snapshot)
+        except shutil.SameFileError:
+            raise TabletopError("--snapshot must not be the dir's own snapshot-input.json")
     if not resume:
         atomic_write_json(dir / "state.json", {
             "status": "in-progress",
@@ -185,29 +222,33 @@ def _run(argv: list, runner, now: datetime) -> int:
     project_dir = root / "projects" / args.project if args.project else None
     base = (project_dir if project_dir else root) / "tabletops"
     dir, resume = pick_dir(base, args.key, now, args.resume)
+    if resume and args.snapshot:
+        raise TabletopError("--snapshot can't be used when resuming; it would overwrite the exercise input")
+    if dir.exists():
+        refuse_project_config(dir)
+    resolved = lookup_accounts(accounts, args.dry_run, runner)
+    claude = shutil.which("claude") or "claude"
+    help_text = _exec(runner, [claude, "--help"], capture_output=True, text=True).stdout or ""
+    flags = restricted_flags(help_text)
     dir.mkdir(parents=True, exist_ok=True)
     dir = dir.resolve()
     settings = render_settings((SKILL_DIR / "templates" / "tabletop-settings.json").read_text(), dir,
                                SKILL_DIR, project_dir.resolve() if project_dir else None)
-    resolved = lookup_accounts(accounts, args.dry_run, runner)
     snapshot = prepare_dir(dir, resume, args, settings, resolved, now)
-    if args.dry_run:
-        flags = ["--restricted"]
-        claude = "claude"
-    else:
-        claude = shutil.which("claude") or "claude"
-        flags = restricted_flags(runner([claude, "--help"], capture_output=True, text=True).stdout or "")
     cmd = build_argv(claude, dir, args.key, flags, args.project, snapshot)
     if args.dry_run:
         print(" ".join(shlex.quote(c) for c in cmd))
         return 0
-    runner(cmd, cwd=dir)
-    verify = runner([sys.executable, str(SKILL_DIR / "scripts" / "verify_audit.py"), str(dir), "--stamp"],
-                    capture_output=True, text=True)
+    session = _exec(runner, cmd, cwd=dir)
+    verify = _exec(runner, [sys.executable, str(SKILL_DIR / "scripts" / "verify_audit.py"), str(dir), "--stamp"],
+                   capture_output=True, text=True)
     if verify.stdout:
         print(verify.stdout.strip())
     if verify.returncode != 0:
         print(verify.stderr.strip(), file=sys.stderr)
+    if session.returncode != 0:
+        print(f"session exited with code {session.returncode}", file=sys.stderr)
+        return session.returncode
     return verify.returncode
 
 
