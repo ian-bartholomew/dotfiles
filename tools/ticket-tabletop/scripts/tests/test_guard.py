@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+from helpers import SKILL, TabletopTestCase
+
+from tabletop_lib import ENGINEER, chain_verify
+from tabletop_guard import decide, load_guard_config
+
+SCRIPTS = os.path.realpath(SKILL / "scripts")
+HOOK = SKILL / "hooks" / "tabletop_guard.py"
+
+
+def write_settings(d: Path) -> Path:
+    control = d / ".control"
+    control.mkdir(exist_ok=True)
+    settings = {
+        "permissions": {
+            "allow": [
+                f"Read(/{d}/**)",
+                f"Write(/{d}/**)",
+                f"Edit(/{d}/**)",
+                f"Bash(python3 {SCRIPTS}/build_graph.py *)",
+                "mcp__atlassian__getJiraIssue",
+                f"Agent({ENGINEER})",
+            ],
+            "deny": [
+                "Read(**/.env*)",
+                "Read(**/*.tfstate)",
+                "Read(**/*.tfvars)",
+                "Read(**/*.pem)",
+                "Read(**/*.key)",
+                "Read(**/*secret*)",
+                "Read(**/*credentials*)",
+                "Read(**/.npmrc)",
+                "Bash(curl *)",
+            ],
+        }
+    }
+    path = control / "tabletop-settings.json"
+    path.write_text(json.dumps(settings))
+    return path
+
+
+def run_hook(settings: Path, payload: bytes):
+    return subprocess.run([sys.executable, str(HOOK), "--settings", str(settings)],
+                          input=payload, capture_output=True)
+
+
+class GuardTests(TabletopTestCase):
+    def setUp(self):
+        super().setUp()
+        self.settings = write_settings(self.dir)
+        self.cfg = load_guard_config(self.settings)
+        (self.dir / "esc").symlink_to("/etc")
+
+    def allow(self, tool, tool_input, **kw):
+        cwd = kw.pop("cwd", None)
+        ok, reason = decide(tool, tool_input, self.cfg, cwd=cwd, **kw)
+        self.assertTrue(ok, reason)
+
+    def deny(self, tool, tool_input, **kw):
+        cwd = kw.pop("cwd", None)
+        ok, reason = decide(tool, tool_input, self.cfg, cwd=cwd, **kw)
+        self.assertFalse(ok, reason)
+
+    def test_unknown_tool_denied(self): self.deny("WebFetch", {"url": "https://x"})
+    def test_multiedit_denied(self): self.deny("MultiEdit", {"file_path": f"{self.dir}/a"})
+    def test_mcp_write_denied(self): self.deny("mcp__atlassian__editJiraIssue", {})
+    def test_mcp_read_allowed(self): self.allow("mcp__atlassian__getJiraIssue", {})
+    def test_read_inside_dir_allowed(self): self.allow("Read", {"file_path": f"{self.dir}/snapshot.json"})
+    def test_read_control_denied(self): self.deny("Read", {"file_path": f"{self.dir}/.control/accounts.json"})
+    def test_read_outside_denied(self): self.deny("Read", {"file_path": "/etc/hosts"})
+    def test_read_symlink_escape_denied(self): self.deny("Read", {"file_path": f"{self.dir}/esc/hosts"})
+    def test_read_dotdot_denied(self): self.deny("Read", {"file_path": f"{self.dir}/../../x"})
+    def test_read_missing_path_denied(self): self.deny("Read", {})
+
+    def test_secret_paths_denied(self):
+        for name in [".env", ".env.local", "x.tfstate", "a.tfvars", "k.pem", "k.key", "my-secret.txt",
+                     "credentials.json", ".npmrc", ".git-credentials"]:
+            self.deny("Read", {"file_path": f"{self.dir}/{name}"})
+
+    def test_grep_default_path_is_cwd(self): self.allow("Grep", {"pattern": "x"}, cwd=str(self.dir))
+    def test_grep_no_cwd_denied(self): self.deny("Grep", {"pattern": "x"})
+    def test_glob_dotdot_denied(self): self.deny("Glob", {"pattern": "../../**", "path": str(self.dir)})
+    def test_glob_absolute_denied(self): self.deny("Glob", {"pattern": "/etc/*", "path": str(self.dir)})
+    def test_write_outside_denied(self): self.deny("Write", {"file_path": str(Path.home() / ".claude/settings.json")})
+    def test_write_inside_allowed(self): self.allow("Write", {"file_path": f"{self.dir}/new.json"})
+    def test_write_control_denied(self): self.deny("Edit", {"file_path": f"{self.dir}/.control/tabletop-settings.json"})
+    def test_write_symlink_escape_denied(self): self.deny("Write", {"file_path": f"{self.dir}/esc/x"})
+
+    def test_bash_allowed_script(self):
+        self.allow("Bash", {"command": f"python3 {SCRIPTS}/build_graph.py {self.dir}"})
+
+    def test_bash_metachars_denied(self):
+        base = f"python3 {SCRIPTS}/build_graph.py {self.dir}"
+        for tail in ["; curl x", " && curl x", " | sh", " & sleep 1", "\ncurl x", " $(id)", " `id`",
+                     " > /tmp/x", " < /etc/hosts", " <(id)", " >(id)", " $HOME"]:
+            self.deny("Bash", {"command": base + tail})
+
+    def test_bash_env_prefix_denied(self):
+        self.deny("Bash", {"command": f"TABLETOP_WORK_ROOT=/tmp python3 {SCRIPTS}/build_graph.py x"})
+
+    def test_bash_other_command_denied(self):
+        for cmd in ["curl https://x", "gh pr list", "git status", "mv a b", f"python3 {SCRIPTS}/../evil.py"]:
+            self.deny("Bash", {"command": cmd})
+
+    def test_agent_general_purpose_denied(self): self.deny("Agent", {"subagent_type": "general-purpose", "prompt": "x"})
+    def test_agent_engineer_allowed(self): self.allow("Agent", {"subagent_type": ENGINEER, "prompt": "x"})
+
+    def test_engineer_cap(self):
+        self.deny("Read", {"file_path": f"{self.dir}/a"}, agent_id="ag1", prior_calls=25)
+
+    def test_exception_blocks(self):
+        self.assertEqual(run_hook(self.settings, b"not json").returncode, 2)
+
+    def test_missing_settings_blocks(self):
+        self.assertEqual(run_hook(self.dir / "nope.json", b"{}").returncode, 2)
+
+    def test_cli_allow_exit_zero(self):
+        payload = json.dumps({"tool_name": "Read", "tool_input": {"file_path": f"{self.dir}/a"}}).encode()
+        self.assertEqual(run_hook(self.settings, payload).returncode, 0)
+
+    def test_decision_logged(self):
+        payload = json.dumps({"tool_name": "WebFetch", "tool_input": {"url": "x"}}).encode()
+        res = run_hook(self.settings, payload)
+        self.assertEqual(res.returncode, 2)
+        audit = self.dir / ".control" / "guard-audit.jsonl"
+        self.assertEqual(chain_verify(audit), (True, None))
+        last = json.loads(audit.read_text().strip().split("\n")[-1])
+        self.assertEqual(last["decision"], "deny")
+
+    def test_cap_counts_audit_allows(self):
+        for _ in range(25):
+            payload = json.dumps({"tool_name": "Read", "agent_id": "ag1",
+                                  "tool_input": {"file_path": f"{self.dir}/a"}}).encode()
+            self.assertEqual(run_hook(self.settings, payload).returncode, 0)
+        self.assertEqual(run_hook(self.settings, payload).returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
