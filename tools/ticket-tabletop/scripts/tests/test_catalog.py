@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
 
 from helpers import FIXTURES, SKILL, TabletopTestCase
@@ -82,7 +84,8 @@ class CatalogTests(TabletopTestCase):
 
     def test_declaration_bad_shapes(self):
         for ev in ("../x:1", "/etc/hosts:1", "fake-infra/main.tf", "fake-infra/main.tf:99", "fake-infra:1",
-                   "fake-infra/main.tf:0", "fake-infra/main.tf:x"):
+                   "fake-infra/main.tf:0", "fake-infra/main.tf:x",
+                   "fake-infra/main.tf:\u00b2", "fake-infra/main.tf:\u0667"):
             self.assertFalse(verify_declaration(ev, NS_KEY, DEV)[0], ev)
 
     def test_cli_writes_catalog_diff_state_ledger(self):
@@ -94,7 +97,10 @@ class CatalogTests(TabletopTestCase):
         (runs / "run2-FAKE-1.json").write_text(json.dumps(RUN2))
         (self.dir / "snapshot.json").write_text(json.dumps(SNAPSHOT))
         (self.dir / "state.json").write_text(json.dumps({"versions": {}}))
-        main([str(self.dir)], dev_root=DEV)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main([str(self.dir)], dev_root=DEV)
+        self.assertEqual(out.getvalue().strip(), str(self.dir / "catalog.json"))
         cat = read_json(self.dir / "catalog.json")
         diff = read_json(self.dir / "catalog-diff.json")
         state = read_json(self.dir / "state.json")
@@ -118,3 +124,25 @@ class CatalogTests(TabletopTestCase):
             main([str(self.dir)], dev_root=DEV)
         self.assertFalse((self.dir / "catalog.json").exists())
         self.assertFalse((self.dir / "setup-ledger.jsonl").exists())
+
+    def test_kind_mismatch_rejected(self):
+        run = {"run": 1, "epic": "FAKE-1", "entries": [entry("dev/us-east-1/-/vpc/x", "iam-role", ["FAKE-11"])]}
+        with self.assertRaises(TabletopError):
+            merge([run], SNAPSHOT, KINDS)
+
+    def test_malformed_runs_rejected_as_listed_errors(self):
+        good = entry("dev/us-east-1/-/vpc/x", "vpc", ["FAKE-11"])
+        bad_runs = [
+            {"entries": []},
+            {"run": 1},
+            {"run": 1, "entries": ["x"]},
+            {"run": 1, "entries": [{k: v for k, v in good.items() if k != "key"}]},
+            {"run": 1, "entries": [{k: v for k, v in good.items() if k != "kind"}]},
+            {"run": 1, "entries": [{k: v for k, v in good.items() if k != "mentioned_by"}]},
+            {"run": 1, "entries": [dict(good, mentioned_by="FAKE-11")]},
+            {"run": 1, "entries": [dict(good, declared="x")]},
+            [],
+        ]
+        for run in bad_runs:
+            with self.assertRaises(TabletopError, msg=run):
+                merge([run], SNAPSHOT, KINDS)

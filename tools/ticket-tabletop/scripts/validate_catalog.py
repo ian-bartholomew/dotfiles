@@ -11,7 +11,7 @@ SKILL = Path(__file__).resolve().parent.parent
 
 def verify_declaration(evidence: str, key: str, dev_root: Path) -> tuple:
     path, sep, line_no = evidence.rpartition(":")
-    if not sep or not path or not line_no.isdigit() or int(line_no) < 1:
+    if not sep or not path or not (line_no.isascii() and line_no.isdigit()) or int(line_no) < 1:
         return False, "evidence must look like repo/path:line"
     rel = Path(path)
     if rel.is_absolute() or ".." in rel.parts:
@@ -33,6 +33,34 @@ def verify_declaration(evidence: str, key: str, dev_root: Path) -> tuple:
     return True, "ok"
 
 
+def _shape_errors(runs: list) -> list:
+    errors = []
+    for n, run in enumerate(runs, start=1):
+        if not isinstance(run, dict) or not isinstance(run.get("run"), int) or isinstance(run.get("run"), bool) \
+                or not isinstance(run.get("entries"), list):
+            errors.append(f"run file {n}: want an object with integer run and list entries")
+            continue
+        for i, e in enumerate(run["entries"]):
+            where = f"run {run['run']} entry {i}"
+            if not isinstance(e, dict):
+                errors.append(f"{where}: must be an object")
+                continue
+            for field in ("kind", "key"):
+                if not isinstance(e.get(field), str):
+                    errors.append(f"{where}: {field} must be a string")
+            mb = e.get("mentioned_by")
+            if not isinstance(mb, list) or not all(isinstance(t, str) for t in mb):
+                errors.append(f"{where}: mentioned_by must be a list of strings")
+            desc = e.get("description")
+            if desc is not None and not isinstance(desc, str):
+                errors.append(f"{where}: description must be a string")
+            declared = e.get("declared")
+            if declared is not None and not (isinstance(declared, dict)
+                                             and isinstance(declared.get("evidence"), str)):
+                errors.append(f"{where}: declared must be null or an object with string evidence")
+    return errors
+
+
 def _check_runs(runs: list, snapshot: dict, kinds) -> list:
     errors, issues = [], snapshot["issues"]
     for run in runs:
@@ -41,7 +69,9 @@ def _check_runs(runs: list, snapshot: dict, kinds) -> list:
             if e.get("kind") not in kinds:
                 errors.append(f"{where}: unknown kind {e.get('kind')!r}")
             try:
-                normalize_key(e["key"], kinds)
+                normalized = normalize_key(e["key"], kinds)
+                if e.get("kind") in kinds and normalized.split("/", 4)[3] != e["kind"]:
+                    errors.append(f"{where}: kind {e['kind']!r} does not match the key")
             except TabletopError as err:
                 errors.append(f"{where}: {err}")
             if not e.get("mentioned_by"):
@@ -71,7 +101,7 @@ def _collapse(runs: list, kinds) -> dict:
 
 
 def merge(runs: list, snapshot: dict, kinds) -> tuple:
-    errors = _check_runs(runs, snapshot, kinds)
+    errors = _shape_errors(runs) or _check_runs(runs, snapshot, kinds)
     if errors:
         raise TabletopError("catalog rejected, nothing written:\n" + "\n".join(f"  {e}" for e in errors))
     merged = _collapse(runs, kinds)
@@ -118,21 +148,23 @@ def main(argv: list, dev_root: Path | None = None) -> None:
     declarations = diff.pop("declarations")
     state = load_state(dir)
     versions = state.setdefault("versions", {})
-    ledger = Ledger(dir / "setup-ledger.jsonl", "setup")
+    checked = []
     for cid, evidences in sorted(declarations.items()):
-        key = catalog["entries"][cid]["key"]
         for ev in evidences:
-            ok, reason = verify_declaration(ev, key, dev_root)
-            if not ok:
-                ledger.append(actor="orchestrator", action="exists-rejected", catalog_id=cid, result="rejected",
-                              note=f"{ev}: {reason}")
-                diff["bad_declarations"].append({"catalog_id": cid, "evidence": ev, "reason": reason})
-                continue
-            seq = ledger.append(actor="orchestrator", action="exists", catalog_id=cid, result="ok", note=ev)
-            if not any(v.get("source") == "declared-in-code" for v in versions.get(cid, [])):
-                versions.setdefault(cid, []).append({"version": 1, "attrs": {}, "producer": None,
-                                                     "source": "declared-in-code",
-                                                     "evidence": {"run": "setup", "seq": seq}})
+            ok, reason = verify_declaration(ev, catalog["entries"][cid]["key"], dev_root)
+            checked.append((cid, ev, ok, reason))
+    ledger = Ledger(dir / "setup-ledger.jsonl", "setup")
+    for cid, ev, ok, reason in checked:
+        if not ok:
+            ledger.append(actor="orchestrator", action="exists-rejected", catalog_id=cid, result="rejected",
+                          note=f"{ev}: {reason}")
+            diff["bad_declarations"].append({"catalog_id": cid, "evidence": ev, "reason": reason})
+            continue
+        seq = ledger.append(actor="orchestrator", action="exists", catalog_id=cid, result="ok", note=ev)
+        if not any(v.get("source") == "declared-in-code" for v in versions.get(cid, [])):
+            versions.setdefault(cid, []).append({"version": 1, "attrs": {}, "producer": None,
+                                                 "source": "declared-in-code",
+                                                 "evidence": {"run": "setup", "seq": seq}})
     atomic_write_json(dir / "catalog.json", catalog)
     atomic_write_json(dir / "catalog-diff.json", diff)
     commit_state(dir, state)
