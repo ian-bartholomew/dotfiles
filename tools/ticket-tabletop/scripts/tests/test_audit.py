@@ -74,6 +74,16 @@ class AuditTests(TabletopTestCase):
         self.assertNotIn("SECRET", json.dumps(rec))
         self.assertEqual(rec["path"], str(target))
 
+    def test_guard_records_resolved_relative_path(self):
+        settings = write_settings(self.dir)
+        event = {"tool_name": "Write", "tool_input": {"file_path": "sub/a.json", "content": "x"},
+                 "cwd": str(self.dir)}
+        guard_run(settings, json.dumps(event))
+        rec = json.loads((self.control / "guard-audit.jsonl").read_text().splitlines()[0])
+        self.assertEqual(rec["decision"], "allow")
+        self.assertEqual(rec["path"], str(self.dir / "sub" / "a.json"))
+        self.assertEqual(verify(self.dir)["mutations_allowed"], 0)
+
     def test_verify_pass_on_clean_dir(self):
         write_ledger(self.dir / "setup-ledger.jsonl", [1, 2, 3])
         write_ledger(self.dir / "runs" / "r1" / "ledger.jsonl", [1, 2])

@@ -233,7 +233,12 @@ def run(settings: Path, stdin_text: str) -> tuple:
         "input_summary": summarize(tool, tool_input),
     }
     if tool in WRITE_TOOLS:
-        record["path"] = tool_input.get("file_path")
+        raw = tool_input.get("file_path")
+        cwd = event.get("cwd")
+        if (isinstance(raw, str) and raw and not os.path.isabs(os.path.expanduser(raw))
+                and isinstance(cwd, str) and os.path.isabs(cwd)):
+            raw = os.path.normpath(os.path.join(cwd, os.path.expanduser(raw)))
+        record["path"] = raw
     chain_append(audit, record)
     return allowed, reason
 
