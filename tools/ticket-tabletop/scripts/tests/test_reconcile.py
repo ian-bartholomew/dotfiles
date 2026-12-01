@@ -106,6 +106,22 @@ class ReconcileTests(TabletopTestCase):
                       [(f["category"], f["tickets"]) for f in got if f["rule"] == "declared-not-verified"])
         self.assertFalse([f for f in got if f["category"].startswith("missing-") and "FAKE-26" in f["tickets"]])
 
+    def test_attr_fold_keeps_own_earlier_writes(self):
+        role = self.cid("dev/us-east-1/-/iam-role/dev-fanflow-writer")
+        r13 = copy.deepcopy(result("FAKE-13"))
+        r13["actions"][1]["attrs"] = {"trust": "eks"}
+        r13["actions"].append({"step": 3, "action": "modify", "catalog_id": role, "new_entry": None,
+                               "attrs": {"x": 1}, "evidence": None})
+        r26 = self.with_need("FAKE-26", {"catalog_id": role, "required_attrs": {"trust": "eks", "x": 1}})
+        overrides = {"FAKE-13": r13, "FAKE-26": r26}
+        for name, order in (("FAKE-1-own-fwd", None), ("FAKE-1-own-rev", list(reversed(GRAPH["topo"])))):
+            with self.subTest(name):
+                dir = self.fresh(name, order=order, overrides=overrides)
+                out = reconcile(dir)
+                self.assertEqual(out["unmatched"]["attr_mismatches"], [])
+                self.assertFalse([f for f in out["findings"]
+                                  if f["category"].startswith("missing-") and "FAKE-26" in f["tickets"]])
+
     def test_llm_gap_rule_follows_unverifiable_ac(self):
         r11 = copy.deepcopy(result("FAKE-11"))
         r11["ac_results"][1]["status"] = "unverifiable"

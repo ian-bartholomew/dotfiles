@@ -66,18 +66,32 @@ class _World:
         self._frontiers: dict = {}
         self._attrs: dict = {}
 
+    @staticmethod
+    def _memo(cid: str, v: dict) -> tuple:
+        ev = v.get("evidence") or {}
+        return cid, v["producer"], v["version"], ev.get("run"), ev.get("seq")
+
     def attrs(self, cid: str, v: dict) -> dict:
-        """A version's attrs as if every ticket ran in topo order: a modify folds its producer's frontier first."""
+        """A version's attrs as if every ticket ran in topo order.
+
+        A create is its delta. A modify starts from the producer's previous write of this id, or else from the
+        producer's frontier, then applies its delta.
+        """
         if v.get("source") != "sim" or "delta" not in v:
             return v["attrs"]
-        ev = v.get("evidence") or {}
-        memo = (cid, v["producer"], v["version"], ev.get("run"), ev.get("seq"))
-        if memo not in self._attrs:
-            out: dict = {}
-            if self.actions.get((ev.get("run"), ev.get("seq"))) == "modify":
-                out = self.merged(cid, self.frontier(v["producer"], cid))
-            self._attrs[memo] = {**out, **v["delta"]}
-        return self._attrs[memo]
+        if self._memo(cid, v) not in self._attrs:
+            own = sorted((u for u in self.state["versions"].get(cid, [])
+                          if u.get("source") == "sim" and u["producer"] == v["producer"] and "delta" in u),
+                         key=lambda u: ((u.get("evidence") or {}).get("seq") or 0, u["version"]))
+            current = None
+            for u in own:
+                ev = u.get("evidence") or {}
+                start: dict = {}
+                if self.actions.get((ev.get("run"), ev.get("seq"))) == "modify":
+                    start = current if current is not None else self.merged(cid, self.frontier(v["producer"], cid))
+                current = {**start, **u["delta"]}
+                self._attrs[self._memo(cid, u)] = current
+        return self._attrs[self._memo(cid, v)]
 
     def merged(self, cid: str, versions: list) -> dict:
         out: dict = {}
