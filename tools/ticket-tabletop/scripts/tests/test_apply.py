@@ -74,7 +74,7 @@ class ApplyTests(TabletopTestCase):
         self.assertEqual((create["apply_id"], create["catalog_id"], create["version"], create["result"],
                           create["actor"]), (aid, events, 1, "ok", "engineer"))
         self.assertNotIn("sim_time", create)
-        self.assertEqual(state["versions"][events], [{"version": 1, "attrs": {}, "producer": "FAKE-11",
+        self.assertEqual(state["versions"][events], [{"version": 1, "attrs": {}, "delta": {}, "producer": "FAKE-11",
                                                       "source": "sim",
                                                       "evidence": {"run": "default", "seq": create["seq"]}}])
         [use] = self.lines("FAKE-11", action="use")
@@ -92,9 +92,9 @@ class ApplyTests(TabletopTestCase):
         apply(self.dir, "FAKE-11", r11, DEV)
         self.run_all("FAKE-15", "FAKE-16")
         state = load_state(self.dir)
-        self.assertEqual([(v["version"], v["producer"], v["attrs"]) for v in state["versions"][events]],
-                         [(1, "FAKE-11", {"retention_days": 30}),
-                          (2, "FAKE-15", {"retention_days": 30, "encryption": "kms"})])
+        self.assertEqual([(v["version"], v["producer"], v["attrs"], v["delta"]) for v in state["versions"][events]],
+                         [(1, "FAKE-11", {"retention_days": 30}, {"retention_days": 30}),
+                          (2, "FAKE-15", {"retention_days": 30, "encryption": "kms"}, {"encryption": "kms"})])
         self.assertEqual(state["needs"]["FAKE-16"],
                          [{"catalog_id": events, "required_attrs": {"encryption": "kms"},
                            "reason": "AC 2 requires KMS encryption", "implicit": False}])

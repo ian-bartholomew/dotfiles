@@ -85,6 +85,50 @@ class ReconcileTests(TabletopTestCase):
         self.assertNotIn("FAKE-26", [c["ticket"] for c in state["collisions"]])
         self.assertIn("collision-risk", {f["category"] for f in forward})
 
+    def test_order_independent_attrs_and_late_declaration(self):
+        namespace = self.cid("dev/us-east-1/dev-eks/k8s-namespace/fanflow")
+        role = self.cid("dev/us-east-1/-/iam-role/dev-fanflow-writer")
+        r21 = copy.deepcopy(result("FAKE-21"))
+        r21["actions"].append({"step": 2, "action": "use", "catalog_id": namespace, "new_entry": None, "attrs": {},
+                               "evidence": None})
+        r13 = copy.deepcopy(result("FAKE-13"))
+        r13["actions"][1]["attrs"] = {"trust": "eks"}
+        r26 = self.with_need("FAKE-26", {"catalog_id": role, "required_attrs": {"trust": "eks"}})
+        overrides = {"FAKE-21": r21, "FAKE-13": r13, "FAKE-26": r26}
+        forward = self.fresh("FAKE-1-fwd", overrides=overrides)
+        reverse = self.fresh("FAKE-1-rev", order=list(reversed(GRAPH["topo"])), overrides=overrides)
+        self.assertEqual(reconcile(reverse)["unmatched"]["attr_mismatches"],
+                         reconcile(forward)["unmatched"]["attr_mismatches"])
+        self.assertEqual(reconcile(forward)["unmatched"]["attr_mismatches"], [])
+        got = finalize(forward)
+        self.assertEqual(comparable(finalize(reverse)), comparable(got))
+        self.assertIn(("couldnt-verify", ["FAKE-21"]),
+                      [(f["category"], f["tickets"]) for f in got if f["rule"] == "declared-not-verified"])
+        self.assertFalse([f for f in got if f["category"].startswith("missing-") and "FAKE-26" in f["tickets"]])
+
+    def test_llm_gap_rule_follows_unverifiable_ac(self):
+        r11 = copy.deepcopy(result("FAKE-11"))
+        r11["ac_results"][1]["status"] = "unverifiable"
+        dir = self.fresh("FAKE-1-gaps", overrides={"FAKE-11": r11})
+        state = load_state(dir)
+        state["llm"] = {"matches": [], "findings": [
+            {"category": "ac-gap", "tickets": ["FAKE-11"], "subject": "FAKE-11 vs FAKE-12", "producer": None,
+             "detail": "AC 1 contradicts FAKE-12"},
+            {"category": "step-gap", "tickets": ["FAKE-12"], "subject": "FAKE-12 vs FAKE-11", "producer": None,
+             "detail": "no retry step"}]}
+        atomic_write_json(dir / "state.json", state)
+        got = {f["fingerprint"]: (f["rule"], f["severity"]) for f in finalize(dir) if f["origin"] == "llm"}
+        self.assertEqual(got, {"ac-gap|FAKE-11 vs FAKE-12|-": ("gap-unverifiable", "major"),
+                               "step-gap|FAKE-12 vs FAKE-11|-": ("gap", "minor")})
+
+    def test_create_over_unordered_producers_no_collision(self):
+        role = self.cid("dev/us-east-1/-/iam-role/dev-fanflow-writer")
+        r26 = copy.deepcopy(result("FAKE-26"))
+        r26["actions"] = [{"step": 1, "action": "create", "catalog_id": role, "new_entry": None, "attrs": {},
+                           "evidence": None}]
+        dir = self.fresh("FAKE-1-create", overrides={"FAKE-26": r26})
+        self.assertFalse([f for f in finalize(dir) if f["category"] == "collision-risk"])
+
     def test_collisions_cross_check(self):
         recomputed = {(f["tickets"][0], tuple(f["tickets"][1:])) for f in reconcile(self.dir)["findings"]
                       if f["category"] == "collision-risk"}

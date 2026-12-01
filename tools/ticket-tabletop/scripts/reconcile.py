@@ -15,6 +15,7 @@ SEVERITY_RANK = {"blocker": 0, "major": 1, "minor": 2}
 ORIGIN_RANK = {"graph": 0, "apply": 1, "reconcile": 2, "llm": 3}
 LLM_RULES = {"missing-dependency": "missing-dependency", "missing-ticket": "missing-ticket",
              "incorrect-ac": "incorrect-ac", "incorrect-step": "incorrect-step", "ac-gap": "gap", "step-gap": "gap"}
+READ_ACTIONS = ("use", "modify", "use-not-visible")
 USAGE = "usage: reconcile.py <dir> [--finalize]"
 
 
@@ -23,13 +24,6 @@ def _need(dir: Path, name: str):
     if data is None:
         raise TabletopError(f"{dir}/{name} is missing")
     return data
-
-
-def _merged_attrs(versions: list) -> dict:
-    out: dict = {}
-    for v in sorted(versions, key=lambda v: v["producer"] or ""):
-        out.update(v["attrs"])
-    return out
 
 
 def _has_attrs(attrs: dict, required: dict) -> bool:
@@ -59,16 +53,36 @@ class _World:
         self.base = base_versions(self.state, self.baseline, external, self.kinds, self.catalog)
         self.critical = set(self.graph["critical_path"]["tickets"])
         self.estimated_path = self.graph["critical_path"].get("basis") == "estimated-points"
-        self.evidence = self._ledger_evidence(dir, state)
-        self._frontiers: dict = {}
-
-    @staticmethod
-    def _ledger_evidence(dir: Path, state: dict) -> dict:
+        self.evidence, self.reads, self.actions = {}, {}, {}
         committed = set(state.get("applied", {}).values())
-        out: dict = {}
         for e in Ledger(dir / "runs" / RUN / "ledger.jsonl", RUN).entries(committed):
+            self.actions[e["run"], e["seq"]] = e.get("action")
             if e.get("ticket") and e.get("catalog_id"):
-                out.setdefault((e["ticket"], e["catalog_id"]), []).append({"run": e["run"], "seq": e["seq"]})
+                self.evidence.setdefault((e["ticket"], e["catalog_id"]), []).append({"run": e["run"], "seq": e["seq"]})
+                if e.get("action") in READ_ACTIONS:
+                    reads = self.reads.setdefault(e["ticket"], [])
+                    if self.canon(e["catalog_id"]) not in reads:
+                        reads.append(self.canon(e["catalog_id"]))
+        self._frontiers: dict = {}
+        self._attrs: dict = {}
+
+    def attrs(self, cid: str, v: dict) -> dict:
+        """A version's attrs as if every ticket ran in topo order: a modify folds its producer's frontier first."""
+        if v.get("source") != "sim" or "delta" not in v:
+            return v["attrs"]
+        ev = v.get("evidence") or {}
+        memo = (cid, v["producer"], v["version"], ev.get("run"), ev.get("seq"))
+        if memo not in self._attrs:
+            out: dict = {}
+            if self.actions.get((ev.get("run"), ev.get("seq"))) == "modify":
+                out = self.merged(cid, self.frontier(v["producer"], cid))
+            self._attrs[memo] = {**out, **v["delta"]}
+        return self._attrs[memo]
+
+    def merged(self, cid: str, versions: list) -> dict:
+        out: dict = {}
+        for v in sorted(versions, key=lambda v: v["producer"] or ""):
+            out.update(self.attrs(cid, v))
         return out
 
     def canon(self, cid: str) -> str:
@@ -128,22 +142,28 @@ def _resolve(dir: Path, state: dict) -> tuple:
             touched[cid].append(ticket)
 
     for t in topo:
-        for n in state.get("needs", {}).get(t, []):
+        stated = [n for n in state.get("needs", {}).get(t, []) if not n.get("implicit")]
+        explicit = {w.canon(n["catalog_id"]) for n in stated}
+        # Apply only records an implicit need when nothing was visible at apply time, which depends on apply order.
+        derived = [{"catalog_id": cid, "required_attrs": {}, "reason": f"{t} uses or modifies it", "implicit": True}
+                   for cid in w.reads.get(t, []) if cid not in explicit]
+        for n in stated + derived:
             cid = w.canon(n["catalog_id"])
             touch(t, cid)
             by = "llm" if cid != n["catalog_id"] else "script"
             key, required = w.entry(cid)["key"], n["required_attrs"]
             ev = w.evidence.get((t, n["catalog_id"]), []) + (w.evidence.get((t, cid), []) if by == "llm" else [])
             seen = w.frontier(t, cid)
-            if seen and _has_attrs(_merged_attrs(seen), required):
+            attrs = w.merged(cid, seen)
+            if seen and _has_attrs(attrs, required):
                 if any(v["source"] == "declared-in-code" for v in seen) and not w.is_aws(cid):
                     findings.append(w.finding("couldnt-verify", "declared-not-verified", [t],
                                               f"{t} relies on {key}, which is declared in code but not verified "
                                               "as deployed", cid, evidence=ev, matched_by=by))
                 continue
             outside = w.outside_producers(t, cid)
-            satisfying = sorted(p for p, vs in outside.items() if any(_has_attrs(v["attrs"], required) for v in vs))
-            attrs = _merged_attrs(seen)
+            satisfying = sorted(p for p, vs in outside.items()
+                                if any(_has_attrs(w.attrs(cid, v), required) for v in vs))
             if seen and (not satisfying or any(k in attrs and attrs[k] != v for k, v in required.items())):
                 mismatches.append({"ticket": t, "catalog_id": cid, "required": required, "seen": attrs})
             for p in satisfying or ([] if seen else sorted(outside)):
@@ -166,8 +186,9 @@ def _resolve(dir: Path, state: dict) -> tuple:
             findings.append(f)
 
         touches = state.get("touches", {}).get(t, {})
-        for cid in dict.fromkeys(w.canon(c) for c in touches.get("writes", []) + touches.get("uses", [])):
-            touch(t, cid)
+        for cid in touches.get("writes", []) + touches.get("uses", []):
+            touch(t, w.canon(cid))
+        for cid in dict.fromkeys(w.reads.get(t, []) + sorted(explicit)):
             producers = sorted({v["producer"] for v in w.frontier(t, cid) if v["source"] == "sim"})
             if len(producers) > 1:
                 findings.append(w.finding("collision-risk", "collision-risk", [t] + producers,
@@ -207,7 +228,7 @@ def reconcile(dir: Path) -> dict:
     return {"findings": findings, "unmatched": unmatched}
 
 
-def _llm_finding(f: dict, w: _World) -> dict:
+def _llm_finding(f: dict, w: _World, unverifiable: set) -> dict:
     try:
         subject = normalize_key(f["subject"], w.kinds)
     except TabletopError:
@@ -215,6 +236,8 @@ def _llm_finding(f: dict, w: _World) -> dict:
     rule = LLM_RULES[f["category"]]
     if rule == "missing-ticket" and f["tickets"][0] in w.critical:
         rule = "missing-ticket-critical"
+    if rule == "gap" and f["tickets"][0] in unverifiable:
+        rule = "gap-unverifiable"
     out = make_finding(f["category"], rule, f["tickets"], f["detail"], subject=subject, producer=f.get("producer"),
                        matched_by="llm", table=w.table)
     out["origin"] = "llm"
@@ -243,7 +266,9 @@ def finalize(dir: Path) -> list:
     script, _, w = _resolve(dir, state)
 
     graph_findings = [dict(f, origin="graph") for f in w.graph.get("findings", [])]
-    llm = [_llm_finding(f, w) for f in (state.get("llm") or {}).get("findings", [])]
+    # Apply gives every unmet AC of a ticket rule gap-unverifiable when any of its AC is unverifiable.
+    unverifiable = {f["tickets"][0] for f in raw_apply if f["rule"] == "gap-unverifiable"}
+    llm = [_llm_finding(f, w, unverifiable) for f in (state.get("llm") or {}).get("findings", [])]
     topo = {k: i for i, k in enumerate(w.graph["topo"])}
 
     def first_key(f):

@@ -203,8 +203,8 @@ def apply(dir: Path, key: str, result: dict, dev_root: Path) -> str:
             if act == "use":
                 uses.append(cid)
         if act in ("create", "modify"):
-            v = {"version": next_version(cid), "attrs": {**_merged_attrs(seen), **attrs}, "producer": key,
-                 "source": "sim", "evidence": None}
+            v = {"version": next_version(cid), "attrs": {**_merged_attrs(seen), **attrs}, "delta": dict(attrs),
+                 "producer": key, "source": "sim", "evidence": None}
             seq = log(act, cid, v["version"], "ok")
             v["evidence"] = {"run": RUN, "seq": seq}
             if act == "create" and any(b["source"] == "real" for b in base().get(cid, [])):
