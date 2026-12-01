@@ -105,14 +105,21 @@ def _is_secret(paths: list, globs: list) -> bool:
     return any(_glob_match(p, globs) for p in paths)
 
 
-def _check_path(raw, roots: list, cfg: GuardConfig, cwd) -> tuple:
-    if not isinstance(raw, str) or not raw:
-        return False, "missing path"
+def _expand(raw: str, cwd):
     expanded = os.path.expanduser(raw)
     if not os.path.isabs(expanded):
         if not isinstance(cwd, str) or not os.path.isabs(cwd):
-            return False, "relative path without an absolute cwd"
+            return None
         expanded = os.path.join(cwd, expanded)
+    return expanded
+
+
+def _check_path(raw, roots: list, cfg: GuardConfig, cwd) -> tuple:
+    if not isinstance(raw, str) or not raw:
+        return False, "missing path"
+    expanded = _expand(raw, cwd)
+    if expanded is None:
+        return False, "relative path without an absolute cwd"
     real = os.path.realpath(expanded)
     if not any(_under(real, r) for r in roots):
         return False, f"path outside allowed roots: {real}"
@@ -234,11 +241,8 @@ def run(settings: Path, stdin_text: str) -> tuple:
     }
     if tool in WRITE_TOOLS:
         raw = tool_input.get("file_path")
-        cwd = event.get("cwd")
-        if (isinstance(raw, str) and raw and not os.path.isabs(os.path.expanduser(raw))
-                and isinstance(cwd, str) and os.path.isabs(cwd)):
-            raw = os.path.normpath(os.path.join(cwd, os.path.expanduser(raw)))
-        record["path"] = raw
+        expanded = _expand(raw, event.get("cwd")) if isinstance(raw, str) and raw else None
+        record["path"] = os.path.realpath(expanded) if expanded else raw
     chain_append(audit, record)
     return allowed, reason
 

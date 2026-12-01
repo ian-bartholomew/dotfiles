@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import collections
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 from tabletop_lib import ATLASSIAN_READ_TOOLS, chain_verify, cli_main, resolve_dir, TabletopError
 
 PLACEHOLDER = "Audit: pending verification"
+PRIOR_STAMP = re.compile(r"^Audit: (verified|AUDIT INVALID \(.*\))$")
 READ_MCP = {"mcp__atlassian__" + t for t in ATLASSIAN_READ_TOOLS}
 
 
@@ -20,17 +23,16 @@ def _log_exemption(dir: Path):
     if dir.parent.name != "tabletops":
         return None
     project = dir.parent.parent
-    projects = Path(os.path.realpath(Path.home() / "Documents" / "Work" / "projects"))
     work = os.environ.get("TABLETOP_WORK_ROOT")
-    if work:
-        projects = Path(os.path.realpath(Path(work) / "projects"))
-    if not _under(str(project), str(projects)):
+    base = Path(work) if work else Path.home() / "Documents" / "Work"
+    projects = Path(os.path.realpath(base / "projects"))
+    if project.parent != projects:
         return None
     return str(project / "log.md")
 
 
 def _is_mutation(rec: dict, dir: str, log_md) -> bool:
-    tool = rec.get("tool", "")
+    tool = rec["tool"]
     if tool in ("Write", "Edit"):
         raw = rec.get("path")
         if not isinstance(raw, str) or not os.path.isabs(raw):
@@ -44,59 +46,115 @@ def _is_mutation(rec: dict, dir: str, log_md) -> bool:
     return False
 
 
+def _records(path: Path, errors: list) -> list:
+    out = []
+    for n, line in enumerate((ln for ln in path.read_text().split("\n") if ln), start=1):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            rec = None
+        if not isinstance(rec, dict):
+            errors.append(f"{path.name} line {n} is not a JSON object")
+        else:
+            out.append(rec)
+    return out
+
+
+def _safe_chain(path: Path) -> tuple:
+    try:
+        return chain_verify(path)
+    except (AttributeError, TypeError):
+        return False, 0
+
+
 def _ledger_check(path: Path) -> list:
     expected = 1
     for line in (ln for ln in path.read_text().split("\n") if ln):
         try:
             seq = json.loads(line).get("seq")
-        except ValueError:
-            return [False, "unparseable line"]
+        except (ValueError, AttributeError):
+            return [False, "malformed line"]
         if seq != expected:
             return [False, f"expected seq {expected}, found {seq}"]
         expected += 1
     return [True, None]
 
 
+def _tool_counts(records: list, errors: list, label: str, allow_only: bool) -> collections.Counter:
+    counts = collections.Counter()
+    for rec in records:
+        tool = rec.get("tool")
+        if not isinstance(tool, str):
+            errors.append(f"{label} record has a non-string tool")
+        elif (not allow_only or rec.get("decision") == "allow") and (
+                tool in ("Write", "Edit") or tool.startswith("mcp__")):
+            counts[tool] += 1
+    return counts
+
+
 def verify(dir: Path) -> dict:
     dir = Path(dir)
     control = dir / ".control"
+    errors = []
     chains = {}
     for name in ("audit", "guard-audit"):
-        ok, bad = chain_verify(control / f"{name}.jsonl")
-        chains[name] = [ok, bad]
+        path = control / f"{name}.jsonl"
+        if not path.exists() or path.stat().st_size == 0:
+            chains[name] = [False, 0]
+            continue
+        chains[name] = list(_safe_chain(path))
 
     ledgers = {}
-    ledger_paths = sorted([dir / "setup-ledger.jsonl", *dir.glob("runs/*/ledger.jsonl")])
-    for path in ledger_paths:
+    for path in sorted([dir / "setup-ledger.jsonl", *dir.glob("runs/*/ledger.jsonl")]):
         if not path.exists():
             continue
         rel = str(path.relative_to(dir))
-        ok, bad = chain_verify(path)
+        ok, bad = _safe_chain(path)
         ledgers[rel] = _ledger_check(path) if ok else [False, f"chain broken at line {bad}"]
 
     mutations = 0
-    guard = control / "guard-audit.jsonl"
-    if chains["guard-audit"][0] and guard.exists():
+    if chains["guard-audit"][0] and chains["audit"][0]:
+        guard = _records(control / "guard-audit.jsonl", errors)
+        audit = _records(control / "audit.jsonl", errors)
         real_dir = os.path.realpath(dir)
         log_md = _log_exemption(Path(real_dir))
-        for line in (ln for ln in guard.read_text().split("\n") if ln):
-            rec = json.loads(line)
-            if rec.get("decision") == "allow" and _is_mutation(rec, real_dir, log_md):
+        for rec in guard:
+            if (isinstance(rec.get("tool"), str) and rec.get("decision") == "allow"
+                    and _is_mutation(rec, real_dir, log_md)):
                 mutations += 1
+        allowed = _tool_counts(guard, errors, "guard-audit", True)
+        ran = _tool_counts(audit, errors, "audit", False)
+        for tool, n in sorted(ran.items()):
+            if n > allowed[tool]:
+                errors.append(f"audit shows {n} {tool} call(s) but the guard allowed {allowed[tool]}")
 
     ok = (all(c[0] for c in chains.values()) and all(v[0] for v in ledgers.values())
-          and mutations == 0)
-    return {"ok": ok, "chains": chains, "ledgers": ledgers, "mutations_allowed": mutations}
+          and not errors and mutations == 0)
+    return {"ok": ok, "chains": chains, "ledgers": ledgers, "mutations_allowed": mutations,
+            "errors": errors}
 
 
 def failure_reason(result: dict) -> str:
     for name, (ok, bad) in result["chains"].items():
         if not ok:
-            return f"{name} chain broken at line {bad}"
+            return f"{name} log missing or empty" if bad == 0 else f"{name} chain broken at line {bad}"
     for rel, (ok, detail) in result["ledgers"].items():
         if not ok:
             return f"ledger {rel}: {detail}"
+    if result["errors"]:
+        return result["errors"][0]
     return f"{result['mutations_allowed']} mutating call(s) were allowed"
+
+
+def stamp_report(report: Path, line: str) -> None:
+    if not report.exists():
+        raise TabletopError(f"{report} is missing")
+    lines = report.read_text().split("\n")
+    hits = [i for i, ln in enumerate(lines) if ln == PLACEHOLDER or PRIOR_STAMP.match(ln)]
+    if len(hits) != 1:
+        raise TabletopError(f"{report} needs exactly one audit line, found {len(hits)}")
+    lines[hits[0]] = line
+    report.write_text("\n".join(lines))
 
 
 def main(argv: list) -> None:
@@ -109,10 +167,8 @@ def main(argv: list) -> None:
     reason = None if result["ok"] else failure_reason(result)
     print("audit: PASS" if result["ok"] else f"audit: FAIL {reason}")
     if stamp:
-        report = dir / "report.md"
-        if report.exists():
-            line = "Audit: verified" if result["ok"] else f"Audit: AUDIT INVALID ({reason})"
-            report.write_text(report.read_text().replace(PLACEHOLDER, line))
+        stamp_report(dir / "report.md",
+                     "Audit: verified" if result["ok"] else f"Audit: AUDIT INVALID ({reason})")
     sys.exit(0 if result["ok"] else 1)
 
 

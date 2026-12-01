@@ -14,6 +14,14 @@ def summarize(tool_name: str, tool_input: dict) -> str:
     if tool_name in ("Write", "Edit"):
         body = tool_input.get("content") if tool_name == "Write" else tool_input.get("new_string")
         return f"{tool_input.get('file_path')} chars={len(body) if isinstance(body, str) else 0}"[:300]
+    if tool_name == "MultiEdit":
+        edits = tool_input.get("edits")
+        n = sum(len(e.get("new_string", "")) for e in edits
+                if isinstance(e, dict) and isinstance(e.get("new_string"), str)) if isinstance(edits, list) else 0
+        return f"{tool_input.get('file_path')} chars={n}"[:300]
+    if tool_name == "NotebookEdit":
+        body = tool_input.get("new_source")
+        return f"{tool_input.get('notebook_path')} chars={len(body) if isinstance(body, str) else 0}"[:300]
     if tool_name == "Bash":
         return str(tool_input.get("command", ""))[:300]
     if tool_name == "Agent":
