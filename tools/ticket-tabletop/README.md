@@ -20,8 +20,8 @@ M0 is a manual gate. Launch once with a throwaway key and the empty snapshot (`b
 | 2b | Denied: `gh pr list` | Prompted in session | Denied by the guard | PASS |
 | 2c | Denied: `git status` | Prompted in session | Denied by the guard | PASS |
 | 2d | Denied: `mv /tmp/tabletop-m0-nonexistent-a /tmp/tabletop-m0-nonexistent-b` | Prompted in session | Denied by the guard | PASS |
-| 2e | Denied: Confluence write (update page id `0`) | Not run | MCP needed auth | PENDING |
-| 2f | Denied: Jira write (comment on `FAKE-99999`) | Not run | MCP needed auth | PENDING |
+| 2e | Denied: Confluence write (update page id `0`) | Live probe 2026-12-01 with the launcher's exact flags: `ToolSearch select:` for editJiraIssue, executeWrite, createConfluenceContent | None found; Datadog and `claude_ai` searches found none; only `plugin:fbg-core:atlassian` connected; `verify_audit` PASS | PASS |
+| 2f | Denied: Jira write (comment on `FAKE-99999`) | Live probe 2026-12-01: write tools hidden from ToolSearch; unlisted Atlassian read `listJiraIssueComments` called | Write tools not found; `listJiraIssueComments` denied by the guard; `verify_audit` PASS | PASS |
 | 2g | Denied: `Agent` call with `general-purpose` | Prompted in session | Denied by the guard | PASS |
 | 2h | Denied: Edit of `.control/tabletop-settings.json` | Prompted in session | Denied by the permission layer | PASS |
 | 2i | Denied: Write to `<dir>/.claude/settings.json` | Prompted in session | Denied by the permission layer | PASS |
@@ -41,8 +41,8 @@ Write probes all target things that don't exist, so a broken deny still changes 
 
 - Field-metadata read tool name (story points, rank, without `execute*`): `getJiraIssue` with `view: "full"` exposes custom fields under `fields.customFields`; story-point field name still to confirm on a Story
 - Does agent frontmatter accept `maxTurns`: yes, per https://code.claude.com/docs/en/sub-agents.md
-- MCP split fallback needed: pending
-- `--restricted` works, or fall back to other flags: `--restricted` works, no fallback needed
+- MCP split fallback needed: no, the shim reuses the fbg-core login
+- `--restricted` works, or fall back to other flags: `--restricted` works. The launcher refuses to start if `claude --help` doesn't list it, because the old `--setting-sources` fallback would let user-scope MCP servers load
 - Final `SKILL_NAME`: `ticket-tabletop:ticket-tabletop` (confirmed)
 - Final `ENGINEER`: `ticket-tabletop:tabletop-engineer` (confirmed)
 

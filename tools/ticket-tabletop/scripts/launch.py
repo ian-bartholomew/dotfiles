@@ -118,7 +118,7 @@ def render_settings(template: str, dir: Path, skill_real: Path, project_dir: Pat
 def restricted_flags(help_text: str) -> list:
     if re.search(r"(?<![\w-])--restricted(?![\w-])", help_text):
         return ["--restricted"]
-    return ["--setting-sources", "project,local"]
+    raise TabletopError("claude doesn't support --restricted; update Claude Code")
 
 
 def read_dirs(project_dir: Path | None) -> list:
@@ -149,13 +149,16 @@ def build_argv(claude: str, dir: Path, key: str, flags: list, project: str | Non
 
 
 def check_shim(skill_dir: Path) -> None:
-    manifest = skill_dir / SHIM_DIR_NAME / ".claude-plugin" / "plugin.json"
+    shim = skill_dir / SHIM_DIR_NAME
+    manifest = shim / ".claude-plugin" / "plugin.json"
     try:
-        servers = sorted(json.loads(manifest.read_text()).get("mcpServers", {}))
+        servers = json.loads(manifest.read_text()).get("mcpServers")
     except (OSError, ValueError, AttributeError):
         raise TabletopError(f"shim plugin manifest missing or unreadable: {manifest}")
-    if servers != ["atlassian"]:
+    if not isinstance(servers, dict) or sorted(servers) != ["atlassian"]:
         raise TabletopError(f"shim plugin must define only the atlassian server: {manifest}")
+    if os.path.lexists(shim / ".mcp.json"):
+        raise TabletopError(f"shim plugin must not contain .mcp.json: {shim / '.mcp.json'}")
 
 
 def _exec(runner, cmd: list, **kw):

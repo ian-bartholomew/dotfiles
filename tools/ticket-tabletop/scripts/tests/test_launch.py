@@ -156,7 +156,7 @@ class SettingsTests(TabletopTestCase):
         self.assertFalse([r for r in rules if r.startswith("Write(")])
 
     def test_restricted_word_boundary(self):
-        self.assertEqual(restricted_flags("--restricted-foo"), ["--setting-sources", "project,local"])
+        self.assertRaises(TabletopError, restricted_flags, "--restricted-foo")
 
     def test_settings_project_rules(self):
         proj = self.root / "projects" / "p1"
@@ -172,8 +172,10 @@ class FlagTests(TabletopTestCase):
     def test_restricted_present(self):
         self.assertEqual(restricted_flags("  --restricted   only managed"), ["--restricted"])
 
-    def test_restricted_fallback(self):
-        self.assertEqual(restricted_flags("usage: claude"), ["--setting-sources", "project,local"])
+    def test_restricted_missing_refused(self):
+        with self.assertRaises(TabletopError) as cm:
+            restricted_flags("usage: claude")
+        self.assertIn("--restricted", str(cm.exception))
 
     def test_add_dirs_emitted_before_prompt_only_for_existing(self):
         argv = build_argv("claude", self.dir, "FAKE-1", [], None, None, [str(SKILL), str(self.root)])
@@ -307,13 +309,13 @@ class MainTests(TabletopTestCase):
         self.assertEqual(rc, 3)
         self.assertIn("--stamp", runner.calls[-1])
 
-    def test_fallback_flags_through_main(self):
+    def test_no_restricted_support_refuses_launch(self):
         (self.root / "tabletops" / "FAKE-1-2026-11-30").rmdir()
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            main(["FAKE-1", "--dry-run"], runner=FakeRunner(help_text="usage: claude"), now=NOW)
-        self.assertIn("--setting-sources project,local", buf.getvalue())
-        self.assertNotIn("--restricted", buf.getvalue())
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = main(["FAKE-1", "--dry-run"], runner=FakeRunner(help_text="usage: claude"), now=NOW)
+        self.assertEqual(rc, 2)
+        self.assertIn("update Claude Code", err.getvalue())
 
     def test_aws_login_retry_succeeds(self):
         (self.root / "tabletops" / "FAKE-1-2026-11-30").rmdir()
@@ -414,10 +416,6 @@ class MainTests(TabletopTestCase):
         self.assertIn(str(self.root / "tabletops/FAKE-1-2026-11-30"), cfg.write_roots)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ShimTests(TabletopTestCase):
     def make_skill(self, servers=None):
         skill = self.root / "skill"
@@ -441,7 +439,19 @@ class ShimTests(TabletopTestCase):
 
     def test_extra_server_refused(self):
         skill = self.make_skill({"atlassian": {}, "datadog": {}})
-        self.assertRaises(TabletopError, check_shim, skill)
+        with self.assertRaises(TabletopError) as cm:
+            check_shim(skill)
+        self.assertIn(str(skill / "fbg-core-shim" / ".claude-plugin" / "plugin.json"), str(cm.exception))
+
+    def test_list_shaped_servers_refused(self):
+        self.assertRaises(TabletopError, check_shim, self.make_skill(["atlassian"]))
+
+    def test_stray_shim_mcp_json_refused(self):
+        skill = self.make_skill({"atlassian": {}})
+        (skill / "fbg-core-shim" / ".mcp.json").write_text("{}")
+        with self.assertRaises(TabletopError) as cm:
+            check_shim(skill)
+        self.assertIn(".mcp.json", str(cm.exception))
 
     def test_wrong_server_refused(self):
         self.assertRaises(TabletopError, check_shim, self.make_skill({"datadog": {}}))
@@ -460,3 +470,7 @@ class ShimTests(TabletopTestCase):
         self.assertEqual(rc, 2)
         self.assertEqual(runner.calls, [])
         self.assertFalse((self.root / "tabletops" / "FAKE-1-2026-11-30").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
