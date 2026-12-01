@@ -49,7 +49,7 @@ def _field_ok(spec: str, v) -> bool:
     return {
         "str": _is_str, "num": _is_num, "key": _is_key, "keys": _is_keys,
         "bool": lambda x: isinstance(x, bool),
-        "cat": lambda x: x in STATUS_CATEGORIES,
+        "cat": lambda x: _is_str(x) and x in STATUS_CATEGORIES,
     }[spec](v)
 
 
@@ -79,7 +79,7 @@ def validate_snapshot(data, dir: Path) -> list:
             errors.append(f"snapshot.{name}: missing or not a string")
     if "root" in data and _is_str(data["root"]) and not _is_key(data["root"]):
         errors.append(f"snapshot.root: invalid key {data['root']!r}")
-    if data.get("method") not in METHODS:
+    if not (_is_str(data.get("method")) and data["method"] in METHODS):
         errors.append(f"snapshot.method: must be one of {sorted(METHODS)}")
     fids = data.get("field_ids")
     if not isinstance(fids, dict) or set(fids) != {"points", "rank"} or not all(_is_str(v) for v in fids.values()):
@@ -118,7 +118,7 @@ def validate_catalog_run(data, dir: Path) -> list:
         return ["catalog-run must be an object"]
     for name in sorted(set(data) - {"run", "epic", "entries"}):
         errors.append(f"catalog-run: unknown field {name!r}")
-    if data.get("run") not in (1, 2) or isinstance(data.get("run"), bool):
+    if not (type(data.get("run")) is int and data["run"] in (1, 2)):
         errors.append("catalog-run.run: must be 1 or 2")
     if not _is_key(data.get("epic")):
         errors.append(f"catalog-run.epic: invalid key {data.get('epic')!r}")
@@ -134,7 +134,7 @@ def validate_catalog_run(data, dir: Path) -> list:
             continue
         for name in sorted(set(entry) - {"kind", "key", "description", "mentioned_by", "declared"}):
             errors.append(f"{where}: unknown field {name!r}")
-        if entry.get("kind") not in kinds:
+        if not (_is_str(entry.get("kind")) and entry["kind"] in kinds):
             errors.append(f"{where}.kind: unknown kind {entry.get('kind')!r}")
         if not _is_str(entry.get("description")):
             errors.append(f"{where}.description: missing or not a string")
@@ -154,7 +154,7 @@ def validate_catalog_run(data, dir: Path) -> list:
         except TabletopError as e:
             errors.append(f"{where}.key: {e}")
             continue
-        if entry.get("kind") in kinds and normalized.split("/")[3] != entry["kind"]:
+        if _is_str(entry.get("kind")) and entry["kind"] in kinds and normalized.split("/")[3] != entry["kind"]:
             errors.append(f"{where}: kind {entry['kind']!r} does not match key {entry['key']!r}")
     return errors
 
@@ -184,7 +184,7 @@ def validate_external(data, dir: Path) -> list:
             errors.append(f"{where}.ticket: missing or not a string")
         if not isinstance(out.get("attrs"), dict):
             errors.append(f"{where}.attrs: must be an object")
-        if out.get("basis") not in BASES:
+        if not (_is_str(out.get("basis")) and out["basis"] in BASES):
             errors.append(f"{where}.basis: must be one of {sorted(BASES)}")
         cid = out.get("catalog_id")
         if not _is_str(cid) or cid not in ids:
@@ -222,7 +222,7 @@ def validate_llm_findings(data, dir: Path) -> list:
             continue
         for name in sorted(set(f) - {"category", "tickets", "subject", "producer", "detail"}):
             errors.append(f"{where}: unknown field {name!r}")
-        if f.get("category") not in FINDING_CATEGORIES:
+        if not (_is_str(f.get("category")) and f["category"] in FINDING_CATEGORIES):
             errors.append(f"{where}.category: must be one of {sorted(FINDING_CATEGORIES)}")
         if not _is_keys(f.get("tickets")) or not f.get("tickets"):
             errors.append(f"{where}.tickets: must be a non-empty list of ticket keys")
@@ -246,7 +246,7 @@ def validate_draft_fixes(data, dir: Path) -> list:
     if not isinstance(fixes, dict):
         errors.append("draft-fixes.fixes must be an object")
         fixes = {}
-    known = {f.get("id") for f in load_state(dir).get("findings", []) if isinstance(f, dict)}
+    known = {f["id"] for f in load_state(dir).get("findings", []) if isinstance(f, dict) and _is_str(f.get("id"))}
     for fid, text in fixes.items():
         if fid not in known:
             errors.append(f"fixes[{fid}]: no such finding in state.json")
@@ -327,7 +327,7 @@ def ingest(dir: Path, kind: str, src: Path) -> Path:
     elif kind == "draft-fixes":
         state = load_state(dir)
         for finding in state.get("findings", []):
-            if finding.get("id") in data["fixes"]:
+            if _is_str(finding.get("id")) and finding["id"] in data["fixes"]:
                 finding["draft_fix"] = data["fixes"][finding["id"]]
         state["jira_actions"] = data["jira_actions"]
         commit_state(dir, state)

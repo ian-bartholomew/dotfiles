@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
-from helpers import FIXTURES, TabletopTestCase
+from helpers import FIXTURES, SKILL, TabletopTestCase
 
 from ingest_llm import ingest
 from tabletop_lib import TabletopError
@@ -75,3 +78,104 @@ class IngestTests(TabletopTestCase):
             ingest(self.dir, "snapshot", self.put("snap.json", snap))
         self.assertFalse((self.dir / "snapshot.json").exists())
         self.assertEqual(self.ledger_lines(), [])
+
+    def snap(self) -> dict:
+        return json.loads((FEATURE / "snapshot.json").read_text())
+
+    def rejected(self, kind: str, body) -> str:
+        with self.assertRaises(TabletopError) as cm:
+            ingest(self.dir, kind, self.put("body.json", body))
+        return str(cm.exception)
+
+    def test_llm_findings_written_to_state(self):
+        (self.dir / "state.json").write_text(json.dumps({"phase": "setup"}))
+        body = {"matches": [{"entry": "E-001", "catalog_id": "C-004"}],
+                "findings": [{"category": "ac-gap", "tickets": ["AB-1"], "subject": "s", "producer": None,
+                              "detail": "d"}]}
+        ingest(self.dir, "llm-findings", self.put("f.json", body))
+        state = json.loads((self.dir / "state.json").read_text())
+        self.assertEqual(state["llm"], body)
+        self.assertEqual(state["phase"], "setup")
+
+    def test_draft_fixes_written_to_state(self):
+        (self.dir / "state.json").write_text(json.dumps(
+            {"findings": [{"id": "F-001", "draft_fix": None}, {"id": "F-002", "draft_fix": None}]}))
+        actions = {"links": [{"from": "AB-1", "to": "CD-2"}],
+                   "stubs": [{"type": "Story", "parent": "AB-1", "summary": "s", "ac": ["a"]}],
+                   "ac_rewrites": [{"ticket": "AB-1", "text": "t"}]}
+        ingest(self.dir, "draft-fixes", self.put("f.json", {"fixes": {"F-001": "do it"}, "jira_actions": actions}))
+        state = json.loads((self.dir / "state.json").read_text())
+        self.assertEqual(state["findings"][0]["draft_fix"], "do it")
+        self.assertIsNone(state["findings"][1]["draft_fix"])
+        self.assertEqual(state["jira_actions"], actions)
+
+    def test_catalog_run_rejections(self):
+        run = json.loads((FEATURE / "catalog-run1.json").read_text())
+        run["entries"][0]["kind"] = "nonsense"
+        run["entries"][1]["key"] = "not-a-key"
+        run["entries"][2]["declared"] = {"nope": 1}
+        msg = self.rejected("catalog-run", run)
+        for needle in ("entries[0].kind", "entries[1].key", "entries[2].declared"):
+            self.assertIn(needle, msg)
+
+    def test_external_rejections(self):
+        (self.dir / "catalog.json").write_text(json.dumps({"entries": {"C-012": {}}}))
+        msg = self.rejected("external", {"outputs": [{"ticket": "", "catalog_id": "C-012", "attrs": [],
+                                                      "basis": "guess"}]})
+        for needle in ("outputs[0].ticket", "outputs[0].attrs", "outputs[0].basis"):
+            self.assertIn(needle, msg)
+        self.assertIn("catalog.json is missing", self.rejected_missing_catalog())
+
+    def rejected_missing_catalog(self) -> str:
+        (self.dir / "catalog.json").unlink()
+        return self.rejected("external", {"outputs": []})
+
+    def test_llm_findings_rejections(self):
+        body = {"matches": [{"entry": "x", "catalog_id": "C-1"}],
+                "findings": [{"category": "cycle", "tickets": [], "subject": "", "producer": 3, "detail": "d"}]}
+        msg = self.rejected("llm-findings", body)
+        for needle in ("matches[0].entry", "findings[0].category", "findings[0].tickets", "findings[0].subject",
+                       "findings[0].producer"):
+            self.assertIn(needle, msg)
+
+    def test_multiple_bad_fields_listed(self):
+        snap = self.snap()
+        snap["method"] = "guess"
+        snap["issues"]["FAKE-2"]["in_tree"] = "yes"
+        snap["extra"] = 1
+        errors = [ln for ln in self.rejected("snapshot", snap).splitlines() if ln.startswith("  ")]
+        self.assertGreaterEqual(len(errors), 3)
+
+    def test_list_values_rejected_not_crashed(self):
+        snap = self.snap()
+        snap["method"] = ["parent"]
+        self.assertIn("snapshot.method", self.rejected("snapshot", snap))
+        snap = self.snap()
+        snap["issues"]["FAKE-2"]["status_category"] = ["done"]
+        self.assertIn("status_category", self.rejected("snapshot", snap))
+        run = json.loads((FEATURE / "catalog-run1.json").read_text())
+        run["entries"][0]["kind"] = ["eks-cluster"]
+        self.assertIn("entries[0].kind", self.rejected("catalog-run", run))
+        (self.dir / "catalog.json").write_text(json.dumps({"entries": {"C-1": {}}}))
+        out = {"ticket": "AB-1", "catalog_id": ["C-1"], "attrs": {}, "basis": ["ac"]}
+        msg = self.rejected("external", {"outputs": [out]})
+        self.assertIn("basis", msg)
+        self.assertIn("catalog_id", msg)
+        finding = {"category": ["ac-gap"], "tickets": ["AB-1"], "subject": "s", "producer": None, "detail": "d"}
+        self.assertIn("category", self.rejected("llm-findings", {"matches": [], "findings": [finding]}))
+
+    def test_float_run_rejected(self):
+        run = json.loads((FEATURE / "catalog-run1.json").read_text())
+        run["run"] = 1.0
+        self.assertIn("catalog-run.run", self.rejected("catalog-run", run))
+        self.assertFalse((self.dir / "catalog-runs").exists())
+
+    def test_cli_exits_2_with_reason_on_stderr(self):
+        snap = self.snap()
+        snap["method"] = ["parent"]
+        src = self.put("snap.json", snap)
+        proc = subprocess.run([sys.executable, str(SKILL / "scripts" / "ingest_llm.py"), str(self.dir), "snapshot",
+                               str(src)], capture_output=True, text=True, env=dict(os.environ))
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("snapshot.method", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
