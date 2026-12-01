@@ -10,6 +10,7 @@ import test_reconcile
 
 from reconcile import finalize
 from schedule import schedule
+from tabletop_lib import read_json
 
 SCRIPT = SKILL / "scripts" / "schedule.py"
 EMPTY_G = {"nodes": [], "units": {}, "edges": [], "topo": []}
