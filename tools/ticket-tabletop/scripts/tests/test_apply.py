@@ -138,6 +138,14 @@ class ApplyTests(TabletopTestCase):
                 catalog_id=None, new_entry={"kind": "runbook", "key": "dev/us-east-1/-/vpc/x", "description": ""})),
             "bad step kind": bad("FAKE-11", lambda r: r.update(step_issues=[{"step": 1, "kind": "oops"}])),
             "result not an object": ("FAKE-11", [R11]),
+            "new_entry kind is a list": bad("FAKE-11", lambda r: r["actions"][0].update(
+                catalog_id=None, new_entry={"kind": ["x"], "key": "dev/us-east-1/-/vpc/x", "description": ""})),
+            "step kind is an object": bad("FAKE-11", lambda r: r.update(step_issues=[{"step": 1, "kind": {}}])),
+            "action is a list": bad("FAKE-11", lambda r: r["actions"][0].update(action=["use"])),
+            "ac status is an object": bad("FAKE-11", lambda r: r["ac_results"][0].update(status={})),
+            "estimate is NaN": bad("FAKE-11", lambda r: r.update(estimate_points=float("nan"))),
+            "estimate is Infinity": bad("FAKE-11", lambda r: r.update(estimate_points=float("inf"))),
+            "estimate is a bool": bad("FAKE-11", lambda r: r.update(estimate_points=True)),
         }
         for name, (key, r) in cases.items():
             with self.subTest(name):
@@ -252,6 +260,21 @@ class ApplyTests(TabletopTestCase):
         apply(self.dir, "FAKE-24", r24, DEV)
         self.assertEqual(self.lines("FAKE-24", action="use", catalog_id="E-001")[0]["result"], "ok")
 
+    def test_new_entry_matching_catalog_resolves_to_c_id(self):
+        events = self.cid("dev/us-east-1/-/s3-bucket/dev-events")
+        entry = {"kind": "s3-bucket", "key": "DEV/US-EAST-1/-/s3-bucket/Dev-Events", "description": "dup"}
+        r = copy.deepcopy(R11)
+        r["actions"][0].update(catalog_id=None, new_entry=dict(entry))
+        r["needs"] = [{"catalog_id": None, "new_entry": dict(entry), "required_attrs": {}, "reason": "AC 1"}]
+        apply(self.dir, "FAKE-11", r, DEV)
+        state = load_state(self.dir)
+        self.assertEqual(state["new_entries"], {})
+        self.assertEqual([v["producer"] for v in state["versions"][events]], ["FAKE-11"])
+        self.assertEqual(state["touches"]["FAKE-11"]["writes"], [events])
+        self.assertEqual([n["catalog_id"] for n in state["needs"]["FAKE-11"]], [events])
+        self.assertEqual(state["assumptions"]["FAKE-11"], [])
+        self.assertEqual(len(self.lines("FAKE-11", action="create", catalog_id=events)), 1)
+
     def test_crash_before_commit_then_resume(self):
         with mock.patch("apply_result.atomic_write_json", side_effect=OSError("boom")):
             self.assertRaises(OSError, apply, self.dir, "FAKE-11", R11, DEV)
@@ -287,15 +310,17 @@ class ApplyTests(TabletopTestCase):
         self.assertEqual(got, {
             "ac-gap|FAKE-11#1|-": ("ac-gap", "gap-unverifiable", "major", "apply"),
             "ac-gap|FAKE-11#2|-": ("ac-gap", "gap-unverifiable", "major", "apply"),
-            "step-gap|FAKE-11#1|-": ("step-gap", "gap", "minor", "apply"),
+            "step-gap|FAKE-11#1|-": ("step-gap", "gap-unverifiable", "major", "apply"),
             "incorrect-step|FAKE-11#2|-": ("incorrect-step", "incorrect-step", "major", "apply"),
         })
 
         r12 = copy.deepcopy(result("FAKE-12"))
         r12["ac_results"][0]["status"] = "unmet"
+        r12["step_issues"] = [{"step": 1, "kind": "gap", "detail": "no retry policy"}]
         apply(self.dir, "FAKE-12", r12, DEV)
-        rules = [f["rule"] for f in load_state(self.dir)["findings"] if f["tickets"] == ["FAKE-12"]]
-        self.assertEqual(rules, ["gap"])
+        got = [(f["category"], f["rule"], f["severity"]) for f in load_state(self.dir)["findings"]
+               if f["tickets"] == ["FAKE-12"]]
+        self.assertEqual(got, [("ac-gap", "gap", "minor"), ("step-gap", "gap", "minor")])
 
     def test_sim_failed_flag(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:

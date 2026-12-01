@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import uuid
 from pathlib import Path
 
@@ -13,7 +14,7 @@ SKILL = Path(__file__).resolve().parent.parent
 RUN = "default"
 ACTIONS = ("create", "modify", "use", "exists")
 AC_STATUSES = ("met", "unmet", "unverifiable")
-STEP_KINDS = {"gap": ("step-gap", "gap"), "incorrect": ("incorrect-step", "incorrect-step")}
+STEP_KINDS = ("gap", "incorrect")
 USAGE = "usage: apply_result.py <dir> <KEY> (<results.json> | --sim-failed <reason>)"
 
 
@@ -32,7 +33,7 @@ def _ref_errors(item: dict, where: str, known: set, kinds) -> list:
     if not isinstance(ne, dict):
         return [f"{where}: new_entry must be an object or null"]
     errors = []
-    if ne.get("kind") not in kinds:
+    if not isinstance(ne.get("kind"), str) or ne["kind"] not in kinds:
         errors.append(f"{where}: new_entry kind {ne.get('kind')!r} is not in kinds.txt")
     if not isinstance(ne.get("key"), str):
         errors.append(f"{where}: new_entry key must be a string")
@@ -70,7 +71,7 @@ def validate(result, key: str, graph: dict, known: set, kinds) -> None:
             errors.append(f"{field} must be a list")
     if not errors:
         for where, a in _items(result, "actions", errors):
-            if a.get("action") not in ACTIONS:
+            if not isinstance(a.get("action"), str) or a["action"] not in ACTIONS:
                 errors.append(f"{where}: action {a.get('action')!r} is not one of {', '.join(ACTIONS)}")
             errors += _ref_errors(a, where, known, kinds)
             if a.get("attrs") is not None and not isinstance(a["attrs"], dict):
@@ -83,21 +84,23 @@ def validate(result, key: str, graph: dict, known: set, kinds) -> None:
             if n.get("required_attrs") is not None and not isinstance(n["required_attrs"], dict):
                 errors.append(f"{where}: required_attrs must be an object")
         for where, ac in _items(result, "ac_results", errors):
-            if ac.get("status") not in AC_STATUSES:
+            if not isinstance(ac.get("status"), str) or ac["status"] not in AC_STATUSES:
                 errors.append(f"{where}: status {ac.get('status')!r} is not one of {', '.join(AC_STATUSES)}")
         for where, s in _items(result, "step_issues", errors):
-            if s.get("kind") not in STEP_KINDS:
+            if not isinstance(s.get("kind"), str) or s["kind"] not in STEP_KINDS:
                 errors.append(f"{where}: kind {s.get('kind')!r} is not gap or incorrect")
         est = result.get("estimate_points")
-        if est is not None and (isinstance(est, bool) or not isinstance(est, (int, float)) or est < 0):
-            errors.append("estimate_points must be a non-negative number or null")
+        if est is not None and (isinstance(est, bool) or not isinstance(est, (int, float))
+                                or not math.isfinite(est) or est < 0):
+            errors.append("estimate_points must be a finite non-negative number or null")
     if errors:
         raise TabletopError("result rejected, nothing written:\n" + "\n".join(f"  {e}" for e in errors))
 
 
-def _assign_new_entries(result: dict, key: str, entries: dict, kinds) -> None:
-    """Point every new_entry citation at an E-id; the same normalized key always gets the same id."""
+def _assign_new_entries(result: dict, key: str, catalog: dict, entries: dict, kinds) -> None:
+    """Point every new_entry citation at the catalog C-id for its key, else at one E-id per normalized key."""
     by_key = {e["key"]: eid for eid, e in entries.items()}
+    by_key.update({e["key"]: cid for cid, e in catalog.items()})
     for item in (result.get("actions") or []) + (result.get("needs") or []):
         ne = item.get("new_entry")
         if ne is None:
@@ -156,7 +159,7 @@ def apply(dir: Path, key: str, result: dict, dev_root: Path) -> str:
     validate(result, key, graph, set(catalog) | set(entries), kinds)
 
     result = json.loads(json.dumps(result))
-    _assign_new_entries(result, key, entries, kinds)
+    _assign_new_entries(result, key, catalog, entries, kinds)
     versions = state.setdefault("versions", {})
     apply_id = _new_apply_id(key)
     ledger = _ledger(dir)
@@ -242,7 +245,7 @@ def apply(dir: Path, key: str, result: dict, dev_root: Path) -> str:
             findings.append(_finding("ac-gap", rule, key, f"AC {i} {ac['status']}: {ac.get('ac')} "
                                      f"(evidence: {ac.get('evidence')})", f"{key}#{i}", table))
     for i, s in enumerate(result.get("step_issues") or [], start=1):
-        category, step_rule = STEP_KINDS[s["kind"]]
+        category, step_rule = ("step-gap", rule) if s["kind"] == "gap" else ("incorrect-step", "incorrect-step")
         findings.append(_finding(category, step_rule, key, f"step {s.get('step')}: {s.get('detail')}",
                                  f"{key}#{i}", table))
 
