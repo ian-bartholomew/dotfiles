@@ -64,7 +64,9 @@ Guard approaches considered:
 tabletop <KEY> [--project <name>] [--accounts dev=<profile>,...] [--snapshot <file>]
 ```
 
-`tabletop` is a shell launcher, not a slash command. It lives at `stow-packages/claude/.claude/skills/ticket-tabletop/bin/tabletop`, versioned with the skill, and a one-line alias in `stow-packages/zsh/.config/zsh/aliases.zsh` puts it on the command line: `alias tabletop="$HOME/.claude/skills/ticket-tabletop/bin/tabletop"`.
+`tabletop` is a shell launcher, not a slash command. It lives at `tools/ticket-tabletop/bin/tabletop` in the dotfiles repo, and a one-line alias in `stow-packages/zsh/.config/zsh/aliases.zsh` puts it on the command line: `alias tabletop="$HOME/.dotfiles/tools/ticket-tabletop/bin/tabletop"`.
+
+`tools/ticket-tabletop/` is a local Claude Code plugin and is not stowed into `~/.claude`. Only the session the launcher starts loads it (through `--plugin-dir`), so normal sessions never list the skill or the engineer agent and never pay for their descriptions in context.
 
 - `<KEY>`: a FESFEAT Feature, an Epic, or a Story. Must match `^[A-Z][A-Z0-9]+-[0-9]+$`. Bugs and Sub-tasks are refused.
 - `--project <name>`: must match `^[a-z0-9-]+$` and exist under `~/Documents/Work/projects/`. Writes output under `<project>/tabletops/` and appends a `log.md` entry.
@@ -92,8 +94,9 @@ claude --restricted \
   --settings <dir>/.control/tabletop-settings.json \
   --tools "Read,Grep,Glob,Write,Edit,Bash,Agent,AskUserQuestion,ToolSearch" \
   --strict-mcp-config --mcp-config <dir>/.control/mcp.json \
+  --plugin-dir <tool-dir> \
   --permission-mode dontAsk \
-  "/ticket-tabletop <KEY> --dir <dir> [--project <name>] [--snapshot <file>]"
+  "/ticket-tabletop:ticket-tabletop <KEY> --dir <dir> [--project <name>] [--snapshot <file>]"
 ```
 
 5. After the session exits, verifies the audit hash chain and prints a pass or fail line. A broken chain marks the report `AUDIT INVALID` in its header.
@@ -104,7 +107,7 @@ claude --restricted \
   - `Write(//<dir>/**)`, `Edit(//<dir>/**)`, plus the project's `log.md` when `--project` is set
   - `Bash(python3 //<skill-dir>/scripts/<name>.py *)` per script, and `Bash(//<skill-dir>/scripts/aws_readonly.sh *)`. Compound commands need every part allowed, so `a && curl ...` is denied.
   - `mcp__plugin_fbg-core_atlassian__getJiraIssue`, `mcp__plugin_fbg-core_atlassian__searchJiraIssuesUsingJql`, and the field-metadata read tool, by full name
-  - `Agent(tabletop-engineer)`, `AskUserQuestion`, `ToolSearch`
+  - `Agent(ticket-tabletop:tabletop-engineer)`, `AskUserQuestion`, `ToolSearch`
 - `permissions.deny`:
   - `Write`, `Edit`, `Read` on `//<dir>/.control/**` except reads of the audit logs, which are written only by hooks
   - every Atlassian write and execute tool by full name, plus `mcp__plugin_fbg-core_atlassian__execute*`
@@ -124,7 +127,7 @@ M0 verification (before anything touches real Jira). The builder tests each of t
 - Hooks in a `--settings` file fire (not documented), including inside the engineer subagent.
 - `mcp__claude_ai_*` connectors are absent or denied.
 - The fbg-core Atlassian server authenticates when passed through `--mcp-config`. If it doesn't, split the run: a snapshot session with only the Jira read tools, then a simulation session with no MCP at all.
-- `~/.claude/skills/ticket-tabletop` and `~/.claude/agents/tabletop-engineer.md` load under `--restricted`. If they don't, pass the skill and agent explicitly (`--agents`, `--plugin-dir`, or copying into `<dir>/.claude/`), whichever the docs support.
+- The plugin passed with `--plugin-dir` loads under `--restricted`: the skill resolves as `/ticket-tabletop:ticket-tabletop` and the agent as `ticket-tabletop:tabletop-engineer` (record the exact names). Neither appears in a normal session. If `--plugin-dir` doesn't load under `--restricted`, pass the agent with `--agents` and the orchestrator instructions with `--append-system-prompt-file`.
 
 ## Output layout
 
@@ -202,11 +205,13 @@ Unmapped accounts and unverifiable AWS. A reference to an account not in `--acco
 
 ## Components
 
-All files live in the dotfiles stow package `stow-packages/claude/.claude/` unless noted.
+All files live in `tools/ticket-tabletop/` in the dotfiles repo, laid out as a local plugin. There is no `hooks/hooks.json`, so the plugin registers no hooks of its own; the session's hooks come only from `--settings`.
 
 ```
-skills/ticket-tabletop/
-  SKILL.md
+tools/ticket-tabletop/
+  .claude-plugin/plugin.json     plugin manifest (name: ticket-tabletop)
+  skills/ticket-tabletop/SKILL.md
+  agents/tabletop-engineer.md
   README.md                      M0 verification results
   bin/tabletop                   launcher
   templates/report.md
@@ -228,7 +233,6 @@ skills/ticket-tabletop/
     verify_audit.py
     aws_readonly.sh
     tests/
-agents/tabletop-engineer.md
 ```
 
 Plus one alias line in `stow-packages/zsh/.config/zsh/aliases.zsh`.

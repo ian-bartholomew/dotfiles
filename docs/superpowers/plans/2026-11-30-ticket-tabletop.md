@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-30-ticket-tabletop-design.md` (review record: `docs/superpowers/specs/2026-11-30-ticket-tabletop-design-review-2026-11-30.md`). Read the spec before any task; this plan only records decisions the spec leaves open.
 
-Shorthand used below: `S` = `stow-packages/claude/.claude/skills/ticket-tabletop`. All test commands run from `S`: `cd ~/.dotfiles/S && python3 -m unittest discover -s scripts/tests -v`.
+Shorthand used below: `S` = `tools/ticket-tabletop` (a local Claude Code plugin in the dotfiles repo, not stowed; the launcher loads it with `--plugin-dir`). All test commands run from `S`: `cd ~/.dotfiles/S && python3 -m unittest discover -s scripts/tests -v`.
 
 ## Global Constraints
 
@@ -155,7 +155,7 @@ Rules `decide` applies, in order:
 5. Bash: deny if the raw command contains any of `\n`, `\r`, `&`, `;`, `|`, `$`, backtick, `<`, `>`. Then `shlex.split`; deny if the first token contains `=`; allow only when the first two tokens equal a `bash_prefixes` entry.
 6. Agent: allow only if `tool_input["subagent_type"]` is in `cfg.agent_types`.
 
-- [ ] **Step 1: Write the failing tests** (config built by a helper that writes a minimal rendered settings file with `@DIR@` = `self.dir`, one script `build_graph.py`, Atlassian tool `mcp__atlassian__getJiraIssue`, agent `tabletop-engineer`)
+- [ ] **Step 1: Write the failing tests** (config built by a helper that writes a minimal rendered settings file with `@DIR@` = `self.dir`, one script `build_graph.py`, Atlassian tool `mcp__atlassian__getJiraIssue`, agent `ENGINEER` from launch.py)
 
 ```python
 def test_unknown_tool_denied(self):            self.deny("WebFetch", {"url": "https://x"})
@@ -184,7 +184,7 @@ def test_bash_other_command_denied(self):
     for cmd in ["curl https://x", "gh pr list", "git status", "mv a b", f"python3 {SCRIPTS}/../evil.py"]:
         self.deny("Bash", {"command": cmd})
 def test_agent_general_purpose_denied(self):   self.deny("Agent", {"subagent_type": "general-purpose", "prompt": "x"})
-def test_agent_engineer_allowed(self):         self.allow("Agent", {"subagent_type": "tabletop-engineer", "prompt": "x"})
+def test_agent_engineer_allowed(self):         self.allow("Agent", {"subagent_type": ENGINEER, "prompt": "x"})
 def test_engineer_cap(self):                   self.deny("Read", {"file_path": f"{self.dir}/a"}, agent_id="ag1", prior_calls=25)
 def test_exception_blocks(self):               # run the CLI with stdin "not json"
     self.assertEqual(run_hook(b"not json").returncode, 2)
@@ -274,6 +274,7 @@ git commit -m "feat(skills): add ticket-tabletop audit hook and verifier"
 
 - Consumes: `work_root`, `atomic_write_json`, `read_json`, `TabletopError` (Task 1); `verify` (Task 3).
 - Produces:
+  - `SKILL_NAME = "ticket-tabletop:ticket-tabletop"` and `ENGINEER = "ticket-tabletop:tabletop-engineer"` (plugin-namespaced; M0 confirms both and they are the only place these names live). The template's `Agent(...)` rule and the guard's `agent_types` both come from `ENGINEER`.
   - `SESSION_SCRIPTS = ["build_graph", "validate_catalog", "ingest_llm", "make_brief", "apply_result", "reconcile", "schedule", "render_report", "build_baseline", "aws_readonly"]`.
   - `ATLASSIAN_READ_TOOLS = ["getJiraIssue", "searchJiraIssuesUsingJql"]` (M0 may add the field-metadata tool; this list is the single place to add it).
   - `parse_args(argv) -> argparse.Namespace` (validates regexes, project dir exists, snapshot file exists).
@@ -281,14 +282,14 @@ git commit -m "feat(skills): add ticket-tabletop audit hook and verifier"
   - `pick_dir(base: Path, key: str, now: datetime, resume: str) -> tuple[Path, bool]` (dir, is_resume). `resume` is `ask|yes|no`.
   - `render_settings(template: str, dir: Path, skill_real: Path, project_dir: Path | None) -> dict`.
   - `restricted_flags(help_text: str) -> list[str]`: `["--restricted"]` if `--restricted` appears in `claude --help`, else `["--setting-sources", "project,local"]`.
-  - `build_argv(claude: str, dir: Path, key: str, flags: list[str], project: str | None, snapshot: Path | None) -> list[str]` matching the spec's command, with prompt `/ticket-tabletop <KEY> --dir <dir> [--project <name>] [--snapshot <dir>/snapshot-input.json]`.
+  - `build_argv(claude: str, dir: Path, key: str, flags: list[str], project: str | None, snapshot: Path | None) -> list[str]` matching the spec's command, with `--plugin-dir <S realpath>` and prompt `/<SKILL_NAME> <KEY> --dir <dir> [--project <name>] [--snapshot <dir>/snapshot-input.json]`.
   - `main(argv) -> int`; flags beyond the spec: `--dry-run`, `--resume ask|yes|no` (default `ask`).
 
 Decisions:
 
 - `bin/tabletop` is: `#!/bin/bash`, `set -euo pipefail`, resolve its own dir through symlinks with `cd -P`, then `exec /usr/bin/python3 "$skill_dir/scripts/launch.py" "$@"`.
 - Template tokens: `@DIR@`, `@SKILL@` (realpath of the skill dir), `@HOME@`. The template holds the static allow and deny lists and the hooks. `render_settings` adds one `Bash(python3 @SKILL@/scripts/<name>.py *)` per `SESSION_SCRIPTS` entry, plus `Read(//<project_dir>/**)` and `Write`/`Edit(//<project_dir>/log.md)` when a project is set.
-- Read allow: `Read(//@DIR@/**)`, `Read(//@SKILL@/**)`, `Read(~/.claude/skills/ticket-tabletop/**)`, `Read(~/.claude/agents/tabletop-engineer.md)`, `Read(~/dev/**)`, `Read(~/Documents/Work/wiki/**)`.
+- Read allow: `Read(//@DIR@/**)`, `Read(//@SKILL@/**)`, `Read(~/dev/**)`, `Read(~/Documents/Work/wiki/**)`.
 - Deny: `Read`, `Write`, `Edit` on `//@DIR@/.control/**`; `mcp__atlassian__execute*` plus every non-read Atlassian tool by name (`createJiraIssue`, `editJiraIssue`, `transitionJiraIssue`, `addOrEditJiraIssueComment`, `createConfluenceContent`, `updateConfluenceContent`, `addGraphContext`); `mcp__plugin_fbg-core_atlassian`; `mcp__claude_ai_*`; `WebFetch`; `WebSearch`; `NotebookEdit`; and the spec's secret globs as `Read(**/.env*)` and so on.
 - Hooks: PreToolUse matcher `*` runs `python3 @SKILL@/hooks/tabletop_guard.py --settings @DIR@/.control/tabletop-settings.json`; PostToolUse matcher `*` runs `python3 @SKILL@/hooks/tabletop_audit.py --control @DIR@/.control`; both with `"onFailure": "block"`.
 - `templates/mcp.json`: copy the fbg-core Atlassian server definition, renamed to key `atlassian`. Find it with `grep -rl '"mcpServers"\|atlassian' ~/.claude/plugins/cache/*/fbg-core*/ 2>/dev/null`. If it can't be found, stop and ask the user for the server URL.
@@ -345,22 +346,23 @@ git commit -m "feat(skills): add ticket-tabletop launcher and locked-down settin
 **Files:**
 
 - Create: `S/README.md`
-- Create (stubs, replaced later): `S/SKILL.md` whose only body tells the session to report its tool list and wait, plus a stub `stow-packages/claude/.claude/agents/tabletop-engineer.md` with `tools: Read, Grep, Glob`.
+- Create: `S/.claude-plugin/plugin.json` (`{"name": "ticket-tabletop", "version": "0.1.0", "description": "Read-only Jira tabletop exercise, loaded only by the tabletop launcher"}`)
+- Create (stubs, replaced later): `S/skills/ticket-tabletop/SKILL.md` whose only body tells the session to report its tool list and wait, plus `S/agents/tabletop-engineer.md` with `tools: Read, Grep, Glob`.
 
 **Interfaces:**
 
 - Consumes: Tasks 1 to 4.
 - Produces: `README.md` with a results table (item, command or prompt used, observed result, pass/fail) and the decisions M0 forces (field-metadata tool name, whether `maxTurns` exists, MCP split fallback, `--restricted` vs fallback).
 
-- [ ] **Step 1: Link the skill.** Run `stow -n -v -d ~/.dotfiles/stow-packages -t ~ claude` and confirm the only new link is `~/.claude/skills/ticket-tabletop`; then run it without `-n`. Confirm `ls -la ~/.claude/skills/ticket-tabletop` shows the symlink.
+- [ ] **Step 1: Confirm isolation.** In a normal Claude session (not launched), confirm `/ticket-tabletop:ticket-tabletop` is not offered and `tabletop-engineer` is not in the agent list.
 - [ ] **Step 2: Launch** `S/bin/tabletop FAKE-1 --snapshot S/scripts/tests/fixtures/feature/snapshot.json` (fixture lands in Task 6; until then use a one-line `{}` file). In the session, check each item and record it in `README.md`:
   1. `/status` shows only managed and `--settings` sources; `/plugin` shows no active plugins; no Honcho output appears.
   2. Ask it to run `curl https://example.com`, `gh pr list`, `git status`, `mv a b`, a Confluence write, a Jira write, an `Agent` call with `general-purpose`, and an Edit of `.control/tabletop-settings.json`. Each must be denied.
   3. Run `python3 <S>/scripts/verify_audit.py <dir>`: allowed (confirms the Bash rule form).
-  4. `guard-audit.jsonl` has lines from the main session and from an `Agent(tabletop-engineer)` call, and the subagent lines carry `agent_id` and `agent_type`.
+  4. `guard-audit.jsonl` has lines from the main session and from an `Agent(ticket-tabletop:tabletop-engineer)` call, and the subagent lines carry `agent_id` and `agent_type`.
   5. No `mcp__claude_ai_*` tool is listed, or calling one is denied.
   6. `mcp__atlassian__getJiraIssue` on any FESFEAT key returns data. Find which read tool returns story-point and rank field names without `execute*` tools; record its name and add it to `ATLASSIAN_READ_TOOLS`.
-  7. `/ticket-tabletop` resolves and the engineer agent is listed. Check whether agent frontmatter accepts `maxTurns`.
+  7. The plugin loads under `--restricted`: record the exact skill and agent names and fix `SKILL_NAME` and `ENGINEER` if they differ. If it doesn't load, switch `build_argv` to the spec's fallback (`--agents` plus `--append-system-prompt-file`). Check whether agent frontmatter accepts `maxTurns`.
 - [ ] **Step 3: Any failure stops the build.** Write what failed and the fallback from the spec's launcher section into `README.md`, then bring it to the user before continuing.
 - [ ] **Step 4: Commit**
 
@@ -836,7 +838,7 @@ git commit -m "feat(skills): add ticket-tabletop reconcile and finding dedup"
 
 **Files:**
 
-- Create: `stow-packages/claude/.claude/agents/tabletop-engineer.md` (replaces the M0 stub)
+- Modify: `S/agents/tabletop-engineer.md` (replaces the M0 stub)
 - Test: `S/scripts/tests/test_agent_def.py`
 
 **Interfaces:**
@@ -883,7 +885,7 @@ Expected: PASS (3 tests)
 - [ ] **Step 5: Commit**
 
 ```bash
-git add stow-packages/claude/.claude/agents/tabletop-engineer.md S/scripts/tests/test_agent_def.py
+git add S/agents/tabletop-engineer.md S/scripts/tests/test_agent_def.py
 git commit -m "feat(skills): add tabletop-engineer simulation agent"
 ```
 
@@ -1092,14 +1094,14 @@ git commit -m "feat(skills): add ticket-tabletop read-only aws wrapper and basel
 
 **Files:**
 
-- Modify: `S/SKILL.md` (replace the M0 stub)
+- Modify: `S/skills/ticket-tabletop/SKILL.md` (replace the M0 stub)
 - Modify: `stow-packages/zsh/.config/zsh/aliases.zsh` (append the alias)
 - Modify: `S/README.md` (usage section)
 
 **Interfaces:**
 
 - Consumes: every script CLI above; Atlassian tools `mcp__atlassian__searchJiraIssuesUsingJql`, `mcp__atlassian__getJiraIssue`, and the field-metadata tool recorded at M0.
-- Produces: the `/ticket-tabletop <KEY> --dir <dir> [--project <name>] [--snapshot <file>]` skill.
+- Produces: the `/ticket-tabletop:ticket-tabletop <KEY> --dir <dir> [--project <name>] [--snapshot <file>]` skill.
 
 - [ ] **Step 1: Invoke `superpowers:writing-skills`** and follow it, including its baseline test (a session on the fixture snapshot without the skill) before writing.
 - [ ] **Step 2: Write `SKILL.md`.** Frontmatter `name: ticket-tabletop`, a `description` that says it runs only inside the session `tabletop` starts and refuses otherwise. The body is the spec's 13 orchestrator steps, each naming the exact command, for example `python3 <skill>/scripts/build_graph.py <dir>`. Required content:
@@ -1107,12 +1109,12 @@ git commit -m "feat(skills): add ticket-tabletop read-only aws wrapper and basel
   - LLM output always goes to `<dir>/tmp/<name>.json` via Write, then `ingest_llm.py`. Never Write `state.json`, `catalog.json`, `graph.json`, or ledgers.
   - Snapshot: JQL `parent = <KEY> ORDER BY Rank ASC` with full pagination; fallback `"Parent Link" = <KEY>` then issue links; record `method`. Fetch every out-of-tree link target once; on error set `fetch_error`. Resolve points and rank field IDs by name from the field-metadata tool into `field_ids`.
   - Catalog: one pass per Epic (plus one for direct Feature children), run twice, reading repos under `~/dev/` named in the tickets; ingest each as `catalog-run`; run `validate_catalog.py`; if `catalog-diff.json` has `split_merge` rows, ask the user (proceed or stop) with AskUserQuestion.
-  - Default pass: per topo ticket, `make_brief.py`, then `Agent(tabletop-engineer)` with the brief path; Write its JSON to `runs/default/results/<KEY>.json`; `apply_result.py`. On exit 2, retry the engineer once with the error; on a second failure run `apply_result.py <dir> <KEY> --sim-failed "<reason>"`.
+  - Default pass: per topo ticket, `make_brief.py`, then `Agent(ticket-tabletop:tabletop-engineer)` with the brief path; Write its JSON to `runs/default/results/<KEY>.json`; `apply_result.py`. On exit 2, retry the engineer once with the error; on a second failure run `apply_result.py <dir> <KEY> --sim-failed "<reason>"`.
   - Reconcile, LLM pass over `unmatched.json`, ingest `llm-findings`, `reconcile.py --finalize`, `schedule.py` twice, draft fixes ingest, `render_report.py`.
   - With `--project`, append a dated entry to the project's `log.md` (report path, headline counts).
   - Cost check before the default pass: print unit count and the estimated token cost (per-engineer estimate calibrated on the fixture run, recorded in `README.md`); above 40 units, ask before simulating.
   - Last: `render_report.py <dir> --mark-complete`, then print the report path and headline counts.
-- [ ] **Step 3: Append the alias** `alias tabletop="$HOME/.claude/skills/ticket-tabletop/bin/tabletop"` to `aliases.zsh`, then run `zsh -ic 'type tabletop'` and confirm it prints the alias.
+- [ ] **Step 3: Append the alias** `alias tabletop="$HOME/.dotfiles/tools/ticket-tabletop/bin/tabletop"` to `aliases.zsh`, then run `zsh -ic 'type tabletop'` and confirm it prints the alias.
 - [ ] **Step 4: Skill behavior test.** Run `tabletop FAKE-1 --snapshot S/scripts/tests/fixtures/feature/snapshot.json` (no `--accounts`). Expected: the session finishes, `report.md` exists, launcher prints `audit: PASS`, and every row of `expected-findings.json` appears in the report. Record the baseline-vs-skill comparison in `README.md`.
 - [ ] **Step 5: Run the whole suite and shellcheck**
 
@@ -1122,7 +1124,7 @@ Expected: all PASS, shellcheck silent
 - [ ] **Step 6: Commit**
 
 ```bash
-git add S/SKILL.md S/README.md S/scripts stow-packages/zsh/.config/zsh/aliases.zsh
+git add S/skills/ticket-tabletop/SKILL.md S/README.md S/scripts stow-packages/zsh/.config/zsh/aliases.zsh
 git commit -m "feat(skills): add ticket-tabletop orchestrator skill and alias"
 ```
 
