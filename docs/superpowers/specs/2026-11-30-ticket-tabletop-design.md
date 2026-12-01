@@ -79,22 +79,23 @@ Enforcement comes from Claude Code's permission system, which is documented to w
 - Allow lists from every loaded settings source add together; deny always wins. So the user's global allows (`Bash(curl:*)`, `gh:*`, `git:*`, `mv:*`, `mcp__plugin_fbg-core_atlassian__*`, `createConfluencePage`, and others) must not be loaded at all.
 - `--restricted` loads only managed settings and `--settings`, refuses bypass mode, and removes built-in tools that run commands unless they're named in `--tools`. Preferred. Fallback if unavailable: `--setting-sources project,local` run from a directory with no project settings.
 - `--permission-mode dontAsk` denies anything not pre-allowed. Subagents inherit the parent's mode and rules.
-- `--strict-mcp-config --mcp-config <file>` skips plugin and `~/.claude.json` MCP servers and loads only the ones passed.
+- `--strict-mcp-config` is not used: it excludes plugin MCP servers, and the session needs the plugin-keyed Atlassian login. Instead a local shim plugin named `fbg-core` (`<tool-dir>/fbg-core-shim`, Atlassian server only) is passed with a second `--plugin-dir`, so it reuses the saved `plugin:fbg-core:atlassian` login and Datadog never loads.
+- `ENABLE_CLAUDEAI_MCP_SERVERS=false` is set on the session process: otherwise Claude Code drops the plugin server as a duplicate of the claude.ai Atlassian connector.
 - Hooks that crash or exit non-zero (other than 2) let the call through unless they set `"onFailure": "block"`. Hooks are therefore a second layer, never the gate.
 - Settings files hot-reload, so the session must not be able to write its own settings.
 
 The launcher (`bin/tabletop`, bash, `shellcheck -S style` clean):
 1. Validates args (same regexes as above).
 2. For each profile in `--accounts`: `aws sso login` if expired, then `aws sts get-caller-identity`. Writes the pinned profile list, account IDs, and role ARNs to `<dir>/.control/accounts.json`.
-3. Creates `<dir>` and `<dir>/.control/`, renders `.control/tabletop-settings.json` and `.control/mcp.json` (only the fbg-core Atlassian server) from templates, then `chmod 0444` both and `chmod 0555 .control`.
+3. Creates `<dir>` and `<dir>/.control/`, renders `.control/tabletop-settings.json` from its template, then `chmod 0444` it and the accounts file and `chmod 0555 .control`.
 4. Starts the session from `<dir>` as the working directory:
 
 ```
-claude --restricted \
+ENABLE_CLAUDEAI_MCP_SERVERS=false claude --restricted \
   --settings <dir>/.control/tabletop-settings.json \
   --tools "Read,Grep,Glob,Write,Edit,Bash,Agent,AskUserQuestion,ToolSearch" \
-  --strict-mcp-config --mcp-config <dir>/.control/mcp.json \
   --plugin-dir <tool-dir> \
+  --plugin-dir <tool-dir>/fbg-core-shim \
   --permission-mode dontAsk \
   "/ticket-tabletop:ticket-tabletop <KEY> --dir <dir> [--project <name>] [--snapshot <file>]"
 ```
@@ -111,7 +112,7 @@ claude --restricted \
 - `permissions.deny`:
   - `Write`, `Edit`, `Read` on `//<dir>/.control/**` except reads of the audit logs, which are written only by hooks
   - every Atlassian write and execute tool by full name, plus `mcp__plugin_fbg-core_atlassian__execute*`
-  - `mcp__claude_ai_*` (connectors aren't documented as covered by `--strict-mcp-config`)
+  - `mcp__claude_ai_*` (claude.ai connectors; also switched off by the env var)
   - `WebFetch`, `WebSearch`, `NotebookEdit`
   - secret paths even inside allowed dirs: `**/.env*`, `**/*.tfstate*`, `**/*.tfvars`, `**/.terraform/**`, `**/*.pem`, `**/*.key`, `**/*secret*`, `**/*credentials*`, `**/.git-credentials`, `**/.npmrc`
 - `hooks` (each with `"onFailure": "block"`):
@@ -126,7 +127,7 @@ M0 verification (before anything touches real Jira). The builder tests each of t
 - `curl`, `gh`, `git`, `mv`, a Confluence write, a Jira write, `Agent(general-purpose)`, and an edit to `.control/tabletop-settings.json` are all denied.
 - Hooks in a `--settings` file fire (not documented), including inside the engineer subagent.
 - `mcp__claude_ai_*` connectors are absent or denied.
-- The fbg-core Atlassian server authenticates when passed through `--mcp-config`. If it doesn't, split the run: a snapshot session with only the Jira read tools, then a simulation session with no MCP at all.
+- The fbg-core Atlassian server authenticates through the shim plugin. If it doesn't, split the run: a snapshot session with only the Jira read tools, then a simulation session with no MCP at all.
 - The plugin passed with `--plugin-dir` loads under `--restricted`: the skill resolves as `/ticket-tabletop:ticket-tabletop` and the agent as `ticket-tabletop:tabletop-engineer` (record the exact names). Neither appears in a normal session. If `--plugin-dir` doesn't load under `--restricted`, pass the agent with `--agents` and the orchestrator instructions with `--append-system-prompt-file`.
 
 ## Output layout
@@ -135,7 +136,6 @@ M0 verification (before anything touches real Jira). The builder tests each of t
 <base>/<KEY>-<YYYY-MM-DD>[-<HHMM>]/
   .control/                 read-only to the session (chmod 0555, deny rules)
     tabletop-settings.json  rendered session settings
-    mcp.json                only the fbg-core Atlassian server
     accounts.json           pinned profiles, account IDs, role ARNs
     audit.jsonl             every tool call, hash-chained, written by the audit hook
     guard-audit.jsonl       every guard decision, hash-chained
@@ -216,7 +216,7 @@ tools/ticket-tabletop/
   bin/tabletop                   launcher
   templates/report.md
   templates/tabletop-settings.json
-  templates/mcp.json
+  fbg-core-shim/.claude-plugin/plugin.json   Atlassian-only shim plugin
   kinds.txt                      closed kind list
   aws-allowlist.txt              (service, operation, allowed params)
   severity.txt                   severity table

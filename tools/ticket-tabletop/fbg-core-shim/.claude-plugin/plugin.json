@@ -1,4 +1,7 @@
 {
+  "name": "fbg-core",
+  "version": "0.0.0-tabletop",
+  "description": "Atlassian-only shim for tabletop sessions",
   "mcpServers": {
     "atlassian": {
       "type": "http",

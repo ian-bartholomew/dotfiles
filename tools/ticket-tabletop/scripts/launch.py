@@ -12,9 +12,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tabletop_lib import (
+    ATLASSIAN_DENY_TOOLS,
+    ATLASSIAN_PREFIX,
     ATLASSIAN_READ_TOOLS,
     ENGINEER,
     SESSION_SCRIPTS,
+    SHIM_DIR_NAME,
     SKILL_NAME,
     TabletopError,
     atomic_write_json,
@@ -26,6 +29,7 @@ SKILL_DIR = Path(__file__).resolve().parents[1]
 KEY_RE = re.compile(r"^[A-Z][A-Z0-9]+-[0-9]+$")
 NAME_RE = re.compile(r"^[a-z0-9-]+$")
 PROFILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+SESSION_ENV_VAR = "ENABLE_CLAUDEAI_MCP_SERVERS"
 TOOLS = "Read,Grep,Glob,Write,Edit,Bash,Agent,AskUserQuestion,ToolSearch"
 
 
@@ -103,7 +107,8 @@ def render_settings(template: str, dir: Path, skill_real: Path, project_dir: Pat
     settings = _substitute(json.loads(template), {"@DIR@": str(dir), "@SKILL@": str(skill_real)})
     perms = settings["permissions"]
     perms["allow"] += [f"Bash(python3 {skill_real}/scripts/{name}.py *)" for name in SESSION_SCRIPTS]
-    perms["allow"] += [f"mcp__atlassian__{tool}" for tool in ATLASSIAN_READ_TOOLS]
+    perms["allow"] += [ATLASSIAN_PREFIX + tool for tool in ATLASSIAN_READ_TOOLS]
+    perms["deny"] += [ATLASSIAN_PREFIX + tool for tool in ATLASSIAN_DENY_TOOLS]
     perms["allow"].append(f"Agent({ENGINEER})")
     if project_dir is not None:
         perms["allow"] += [f"Read(/{project_dir}/**)", f"Edit(/{project_dir}/log.md)"]
@@ -135,12 +140,22 @@ def build_argv(claude: str, dir: Path, key: str, flags: list, project: str | Non
         claude, *flags,
         "--settings", str(control / "tabletop-settings.json"),
         "--tools", TOOLS,
-        "--strict-mcp-config", "--mcp-config", str(control / "mcp.json"),
         *[a for d in (add_dirs or []) for a in ("--add-dir", d)],
         "--plugin-dir", str(SKILL_DIR),
+        "--plugin-dir", str(SKILL_DIR / SHIM_DIR_NAME),
         "--permission-mode", "dontAsk",
         prompt,
     ]
+
+
+def check_shim(skill_dir: Path) -> None:
+    manifest = skill_dir / SHIM_DIR_NAME / ".claude-plugin" / "plugin.json"
+    try:
+        servers = sorted(json.loads(manifest.read_text()).get("mcpServers", {}))
+    except (OSError, ValueError, AttributeError):
+        raise TabletopError(f"shim plugin manifest missing or unreadable: {manifest}")
+    if servers != ["atlassian"]:
+        raise TabletopError(f"shim plugin must define only the atlassian server: {manifest}")
 
 
 def _exec(runner, cmd: list, **kw):
@@ -187,7 +202,6 @@ def prepare_dir(dir: Path, resume: bool, args, settings: dict, accounts: dict, n
         os.chmod(control, 0o755)
     configs = {
         "tabletop-settings.json": settings,
-        "mcp.json": json.loads((SKILL_DIR / "templates" / "mcp.json").read_text()),
         "accounts.json": {"accounts": accounts},
     }
     for name, obj in configs.items():
@@ -226,6 +240,7 @@ def main(argv: list, runner=subprocess.run, now: datetime | None = None) -> int:
 
 def _run(argv: list, runner, now: datetime) -> int:
     args = parse_args(argv)
+    check_shim(SKILL_DIR)
     accounts = parse_accounts(args.accounts)
     root = work_root()
     project_dir = root / "projects" / args.project if args.project else None
@@ -247,9 +262,9 @@ def _run(argv: list, runner, now: datetime) -> int:
     cmd = build_argv(claude, dir, args.key, flags, args.project, snapshot,
                      read_dirs(project_dir.resolve() if project_dir else None))
     if args.dry_run:
-        print(" ".join(shlex.quote(c) for c in cmd))
+        print(f"{SESSION_ENV_VAR}=false " + " ".join(shlex.quote(c) for c in cmd))
         return 0
-    session = _exec(runner, cmd, cwd=dir)
+    session = _exec(runner, cmd, cwd=dir, env={**os.environ, SESSION_ENV_VAR: "false"})
     verify = _exec(runner, [sys.executable, str(SKILL_DIR / "scripts" / "verify_audit.py"), str(dir), "--stamp"],
                    capture_output=True, text=True)
     if verify.stdout:

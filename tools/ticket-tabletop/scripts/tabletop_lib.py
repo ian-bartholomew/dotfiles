@@ -11,6 +11,19 @@ from pathlib import Path
 SKILL_NAME = "ticket-tabletop:ticket-tabletop"
 ENGINEER = "ticket-tabletop:tabletop-engineer"
 ATLASSIAN_READ_TOOLS = ["getJiraIssue", "searchJiraIssuesUsingJql"]
+ATLASSIAN_PREFIX = "mcp__plugin_fbg-core_atlassian__"
+ATLASSIAN_SITE = "betfanatics.atlassian.net"
+ATLASSIAN_DENY_TOOLS = [
+    "execute*",
+    "createJiraIssue",
+    "editJiraIssue",
+    "transitionJiraIssue",
+    "addOrEditJiraIssueComment",
+    "createConfluenceContent",
+    "updateConfluenceContent",
+    "addGraphContext",
+]
+SHIM_DIR_NAME = "fbg-core-shim"
 SESSION_SCRIPTS = [
     "build_graph",
     "validate_catalog",

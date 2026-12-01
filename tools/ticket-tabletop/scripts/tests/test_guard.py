@@ -9,7 +9,7 @@ from pathlib import Path
 
 from helpers import SKILL, TabletopTestCase
 
-from tabletop_lib import ENGINEER, chain_verify
+from tabletop_lib import ATLASSIAN_PREFIX, ENGINEER, chain_verify
 from tabletop_guard import decide, load_guard_config
 
 SCRIPTS = os.path.realpath(SKILL / "scripts")
@@ -26,7 +26,7 @@ def write_settings(d: Path) -> Path:
                 f"Write(/{d}/**)",
                 f"Edit(/{d}/**)",
                 f"Bash(python3 {SCRIPTS}/build_graph.py *)",
-                "mcp__atlassian__getJiraIssue",
+                ATLASSIAN_PREFIX + "getJiraIssue",
                 f"Agent({ENGINEER})",
             ],
             "deny": [
@@ -71,8 +71,10 @@ class GuardTests(TabletopTestCase):
 
     def test_unknown_tool_denied(self): self.deny("WebFetch", {"url": "https://x"})
     def test_multiedit_denied(self): self.deny("MultiEdit", {"file_path": f"{self.dir}/a"})
-    def test_mcp_write_denied(self): self.deny("mcp__atlassian__editJiraIssue", {})
-    def test_mcp_read_allowed(self): self.allow("mcp__atlassian__getJiraIssue", {})
+    def test_mcp_write_denied(self): self.deny(ATLASSIAN_PREFIX + "editJiraIssue", {})
+    def test_mcp_read_allowed(self): self.allow(ATLASSIAN_PREFIX + "getJiraIssue", {})
+    def test_mcp_datadog_denied(self): self.deny("mcp__plugin_fbg-core_datadog__execute_code", {})
+    def test_mcp_old_prefix_denied(self): self.deny("mcp__atlassian__getJiraIssue", {})
     def test_read_inside_dir_allowed(self): self.allow("Read", {"file_path": f"{self.dir}/snapshot.json"})
     def test_read_control_denied(self): self.deny("Read", {"file_path": f"{self.dir}/.control/accounts.json"})
     def test_read_outside_denied(self): self.deny("Read", {"file_path": "/etc/hosts"})

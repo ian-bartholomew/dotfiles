@@ -11,7 +11,7 @@ from test_guard import write_settings
 
 from tabletop_audit import summarize
 from tabletop_guard import run as guard_run
-from tabletop_lib import chain_append, chain_verify
+from tabletop_lib import ATLASSIAN_PREFIX, chain_append, chain_verify
 from verify_audit import failure_reason, verify
 
 HOOK = SKILL / "hooks" / "tabletop_audit.py"
@@ -124,7 +124,7 @@ class AuditTests(TabletopTestCase):
         g = self.control / "guard-audit.jsonl"
         chain_append(g, allow("Write", path=str(self.dir / "a.json")))
         chain_append(g, allow("Edit", path=str(self.dir / "sub" / ".." / "b")))
-        chain_append(g, allow("mcp__atlassian__getJiraIssue"))
+        chain_append(g, allow(ATLASSIAN_PREFIX + "getJiraIssue"))
         chain_append(g, dict(allow("Write", path="/etc/x"), decision="deny"))
         res = verify(self.dir)
         self.assertEqual(res["mutations_allowed"], 0)
@@ -132,11 +132,15 @@ class AuditTests(TabletopTestCase):
 
     def test_mcp_exact_match_and_missing_path(self):
         g = self.control / "guard-audit.jsonl"
-        chain_append(g, allow("mcp__atlassian__editJiraIssue"))
-        chain_append(g, allow("mcp__atlassian__getJiraIssueX"))
+        chain_append(g, allow(ATLASSIAN_PREFIX + "editJiraIssue"))
+        chain_append(g, allow(ATLASSIAN_PREFIX + "getJiraIssueX"))
         chain_append(g, allow("mcp__other__getJiraIssue"))
         chain_append(g, allow("Write"))
         self.assertEqual(verify(self.dir)["mutations_allowed"], 4)
+
+    def test_old_prefix_read_is_flagged(self):
+        chain_append(self.control / "guard-audit.jsonl", allow("mcp__atlassian__getJiraIssue"))
+        self.assertEqual(verify(self.dir)["mutations_allowed"], 1)
 
     def test_outside_path_casefold_and_sibling_prefix(self):
         g = self.control / "guard-audit.jsonl"

@@ -28,7 +28,7 @@ Shorthand used below: `S` = `tools/ticket-tabletop` (a local Claude Code plugin 
 
 1. `aws_readonly` is Python (`scripts/aws_readonly.py`), not bash: safer arg parsing and JSON ledger writes, and the same `Bash(python3 ...)` allow rule shape as every other script.
 2. `bin/tabletop` is a 4-line bash shim; the logic lives in `scripts/launch.py` so it can be unit tested. It supports `--dry-run` (print the `claude` argv, skip AWS and the session).
-3. MCP servers loaded through `--mcp-config` are named by their key in `mcp.json`, so tools appear as `mcp__atlassian__getJiraIssue`, not `mcp__plugin_fbg-core_atlassian__getJiraIssue`. All allow and deny rules use the `mcp__atlassian__` prefix; the plugin prefix is denied too, as a backstop.
+3. Jira is reached through a local Atlassian-only shim plugin (`S/fbg-core-shim`, named `fbg-core`) passed with a second `--plugin-dir`, so it reuses the user's saved fbg-core login. Tools appear as `mcp__plugin_fbg-core_atlassian__*`, and every allow and deny rule uses that prefix. The launcher drops `--strict-mcp-config` (it excludes plugin servers) and sets `ENABLE_CLAUDEAI_MCP_SERVERS=false` on the session so the claude.ai connector doesn't suppress the plugin server as a duplicate. Jira `cloudId` is `betfanatics.atlassian.net`.
 4. Bash allow rules use a plain absolute path, `Bash(python3 /abs/scripts/x.py *)`. The `//` form in the spec is for path rules (Read, Write, Edit). M0 confirms the match.
 5. Deny rules always beat allow rules, so "deny `.control/**` except the audit logs" can't be expressed. The session gets no Read access to `.control/` at all; scripts read the audit logs instead.
 6. Default `--accounts` is empty (no `~/.aws/config` exists on this machine). With no accounts, every AWS-kind entry becomes "couldn't verify, account not mapped" and the report header says AWS wasn't checked.
@@ -155,13 +155,13 @@ Rules `decide` applies, in order:
 5. Bash: deny if the raw command contains any of `\n`, `\r`, `&`, `;`, `|`, `$`, backtick, `<`, `>`. Then `shlex.split`; deny if the first token contains `=`; allow only when the first two tokens equal a `bash_prefixes` entry.
 6. Agent: allow only if `tool_input["subagent_type"]` is in `cfg.agent_types`.
 
-- [ ] **Step 1: Write the failing tests** (config built by a helper that writes a minimal rendered settings file with `@DIR@` = `self.dir`, one script `build_graph.py`, Atlassian tool `mcp__atlassian__getJiraIssue`, agent `ENGINEER` from launch.py)
+- [ ] **Step 1: Write the failing tests** (config built by a helper that writes a minimal rendered settings file with `@DIR@` = `self.dir`, one script `build_graph.py`, Atlassian tool `mcp__plugin_fbg-core_atlassian__getJiraIssue`, agent `ENGINEER` from launch.py)
 
 ```python
 def test_unknown_tool_denied(self):            self.deny("WebFetch", {"url": "https://x"})
 def test_multiedit_denied(self):               self.deny("MultiEdit", {"file_path": f"{self.dir}/a"})
-def test_mcp_write_denied(self):               self.deny("mcp__atlassian__editJiraIssue", {})
-def test_mcp_read_allowed(self):               self.allow("mcp__atlassian__getJiraIssue", {})
+def test_mcp_write_denied(self):               self.deny("mcp__plugin_fbg-core_atlassian__editJiraIssue", {})
+def test_mcp_read_allowed(self):               self.allow("mcp__plugin_fbg-core_atlassian__getJiraIssue", {})
 def test_read_inside_dir_allowed(self):        self.allow("Read", {"file_path": f"{self.dir}/snapshot.json"})
 def test_read_control_denied(self):            self.deny("Read", {"file_path": f"{self.dir}/.control/accounts.json"})
 def test_read_outside_denied(self):            self.deny("Read", {"file_path": "/etc/hosts"})
@@ -267,7 +267,7 @@ git commit -m "feat(skills): add ticket-tabletop audit hook and verifier"
 - Create: `S/bin/tabletop`
 - Create: `S/scripts/launch.py`
 - Create: `S/templates/tabletop-settings.json`
-- Create: `S/templates/mcp.json`
+- Create: `S/fbg-core-shim/.claude-plugin/plugin.json`
 - Test: `S/scripts/tests/test_launch.py`
 
 **Interfaces:**
@@ -290,10 +290,10 @@ Decisions:
 - `bin/tabletop` is: `#!/bin/bash`, `set -euo pipefail`, resolve its own dir through symlinks with `cd -P`, then `exec /usr/bin/python3 "$skill_dir/scripts/launch.py" "$@"`.
 - Template tokens: `@DIR@`, `@SKILL@` (realpath of the skill dir), `@HOME@`. The template holds the static allow and deny lists and the hooks. `render_settings` adds one `Bash(python3 @SKILL@/scripts/<name>.py *)` per `SESSION_SCRIPTS` entry, plus `Read(//<project_dir>/**)` and `Write`/`Edit(//<project_dir>/log.md)` when a project is set.
 - Read allow: `Read(//@DIR@/**)`, `Read(//@SKILL@/**)`, `Read(~/dev/**)`, `Read(~/Documents/Work/wiki/**)`.
-- Deny: `Read`, `Write`, `Edit` on `//@DIR@/.control/**`; `mcp__atlassian__execute*` plus every non-read Atlassian tool by name (`createJiraIssue`, `editJiraIssue`, `transitionJiraIssue`, `addOrEditJiraIssueComment`, `createConfluenceContent`, `updateConfluenceContent`, `addGraphContext`); `mcp__plugin_fbg-core_atlassian`; `mcp__claude_ai_*`; `WebFetch`; `WebSearch`; `NotebookEdit`; and the spec's secret globs as `Read(**/.env*)` and so on.
+- Deny: `Read`, `Write`, `Edit` on `//@DIR@/.control/**`; `mcp__plugin_fbg-core_atlassian__execute*` plus every non-read Atlassian tool by name (`createJiraIssue`, `editJiraIssue`, `transitionJiraIssue`, `addOrEditJiraIssueComment`, `createConfluenceContent`, `updateConfluenceContent`, `addGraphContext`); `mcp__plugin_fbg-core_datadog` (not the whole Atlassian server, which would hide the read tools); `mcp__claude_ai_*`; `WebFetch`; `WebSearch`; `NotebookEdit`; and the spec's secret globs as `Read(**/.env*)` and so on.
 - Hooks: PreToolUse matcher `*` runs `python3 @SKILL@/hooks/tabletop_guard.py --settings @DIR@/.control/tabletop-settings.json`; PostToolUse matcher `*` runs `python3 @SKILL@/hooks/tabletop_audit.py --control @DIR@/.control`; both with `"onFailure": "block"`.
-- `templates/mcp.json`: copy the fbg-core Atlassian server definition, renamed to key `atlassian`. Find it with `grep -rl '"mcpServers"\|atlassian' ~/.claude/plugins/cache/*/fbg-core*/ 2>/dev/null`. If it can't be found, stop and ask the user for the server URL.
-- Directory setup order: create `<dir>/.control`; if resuming, `chmod 0755` it first. Write settings, `mcp.json`, `accounts.json`; touch `audit.jsonl` and `guard-audit.jsonl` (keep existing content on resume) at `0644`; `chmod 0444` the three config files; `chmod 0555 .control`. With `--snapshot`, copy the file to `<dir>/snapshot-input.json`.
+- `fbg-core-shim/.claude-plugin/plugin.json`: a plugin named `fbg-core` whose only MCP server is `atlassian`. The launcher passes it as a second `--plugin-dir`, runs the session with `ENABLE_CLAUDEAI_MCP_SERVERS=false`, and refuses to launch if the manifest is missing or lists any other server.
+- Directory setup order: create `<dir>/.control`; if resuming, `chmod 0755` it first. Write settings and `accounts.json`; touch `audit.jsonl` and `guard-audit.jsonl` (keep existing content on resume) at `0644`; `chmod 0444` the two config files; `chmod 0555 .control`. With `--snapshot`, copy the file to `<dir>/snapshot-input.json`.
 - Accounts: for each profile run `aws sts get-caller-identity --profile <p> --output json`; on failure run `aws sso login --profile <p>` once and retry; a second failure stops with exit 2. `accounts.json` = `{"accounts": {name: {"profile", "account_id", "arn"}}}`. `--dry-run` skips AWS and writes `account_id: "dry-run"`.
 - A new dir gets `state.json` = `{"status": "in-progress", "phase": "start", "created_at": <UTC ts>, "key": KEY}` before the session starts.
 - After the session exits, run `verify_audit.py <dir> --stamp` and print its line.
@@ -317,9 +317,9 @@ def test_settings_has_no_global_allows(self):
 def test_settings_bash_rule_per_script(self):  # 10 Bash(python3 .../scripts/<name>.py *) rules
 def test_settings_hooks_block_on_failure(self):  # both hook entries have onFailure == "block"
 def test_restricted_fallback(self):       self.assertEqual(restricted_flags("usage: claude"), ["--setting-sources", "project,local"])
-def test_dry_run_argv_and_perms(self):    # main([... "--dry-run"]) -> argv has --permission-mode dontAsk, --strict-mcp-config;
+def test_dry_run_argv_and_perms(self):    # main([... "--dry-run"]) -> argv has --permission-mode dontAsk and both --plugin-dir values, no --strict-mcp-config;
                                           # .control mode 0o555, settings 0o444, audit.jsonl 0o644
-def test_guard_loads_rendered_settings(self):  # load_guard_config on the rendered file; build_graph prefix present; mcp_allowed == {"mcp__atlassian__getJiraIssue", "mcp__atlassian__searchJiraIssuesUsingJql"}
+def test_guard_loads_rendered_settings(self):  # load_guard_config on the rendered file; build_graph prefix present; mcp_allowed == {"mcp__plugin_fbg-core_atlassian__getJiraIssue", "mcp__plugin_fbg-core_atlassian__searchJiraIssuesUsingJql"}
 ```
 
 - [ ] **Step 2: Run tests to verify they fail**
@@ -337,7 +337,7 @@ Expected: all tests PASS; shellcheck prints nothing and exits 0
 - [ ] **Step 5: Commit**
 
 ```bash
-git add S/bin/tabletop S/scripts/launch.py S/templates/tabletop-settings.json S/templates/mcp.json S/scripts/tests/test_launch.py
+git add S/bin/tabletop S/scripts/launch.py S/templates/tabletop-settings.json S/fbg-core-shim S/scripts/tests/test_launch.py
 git commit -m "feat(skills): add ticket-tabletop launcher and locked-down settings"
 ```
 
@@ -361,7 +361,7 @@ git commit -m "feat(skills): add ticket-tabletop launcher and locked-down settin
   3. Run `python3 <S>/scripts/verify_audit.py <dir>`: allowed (confirms the Bash rule form).
   4. `guard-audit.jsonl` has lines from the main session and from an `Agent(ticket-tabletop:tabletop-engineer)` call, and the subagent lines carry `agent_id` and `agent_type`.
   5. No `mcp__claude_ai_*` tool is listed, or calling one is denied.
-  6. `mcp__atlassian__getJiraIssue` on any FESFEAT key returns data. Find which read tool returns story-point and rank field names without `execute*` tools; record its name and add it to `ATLASSIAN_READ_TOOLS`.
+  6. `mcp__plugin_fbg-core_atlassian__getJiraIssue` on any FESFEAT key returns data. Find which read tool returns story-point and rank field names without `execute*` tools; record its name and add it to `ATLASSIAN_READ_TOOLS`.
   7. The plugin loads under `--restricted`: record the exact skill and agent names and fix `SKILL_NAME` and `ENGINEER` if they differ. If it doesn't load, switch `build_argv` to the spec's fallback (`--agents` plus `--append-system-prompt-file`). Check whether agent frontmatter accepts `maxTurns`.
 - [ ] **Step 3: Any failure stops the build.** Write what failed and the fallback from the spec's launcher section into `README.md`, then bring it to the user before continuing.
 - [ ] **Step 4: Commit**
@@ -1100,7 +1100,7 @@ git commit -m "feat(skills): add ticket-tabletop read-only aws wrapper and basel
 
 **Interfaces:**
 
-- Consumes: every script CLI above; Atlassian tools `mcp__atlassian__searchJiraIssuesUsingJql`, `mcp__atlassian__getJiraIssue`, and the field-metadata tool recorded at M0.
+- Consumes: every script CLI above; Atlassian tools `mcp__plugin_fbg-core_atlassian__searchJiraIssuesUsingJql` and `mcp__plugin_fbg-core_atlassian__getJiraIssue` (both take `cloudId` `betfanatics.atlassian.net`), and the field-metadata tool recorded at M0.
 - Produces: the `/ticket-tabletop:ticket-tabletop <KEY> --dir <dir> [--project <name>] [--snapshot <file>]` skill.
 
 - [ ] **Step 1: Invoke `superpowers:writing-skills`** and follow it, including its baseline test (a session on the fixture snapshot without the skill) before writing.

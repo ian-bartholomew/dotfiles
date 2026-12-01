@@ -6,7 +6,7 @@ Launch it with:
 
     bin/tabletop <KEY> [--project <name>] [--accounts name=profile,...] [--snapshot <file>] [--resume ask|yes|no] [--dry-run]
 
-`--dry-run` prints the `claude` command line and skips AWS and the session. In the commands below, `S` is this directory and `<dir>` is the work directory the launcher prints.
+`--dry-run` prints the `claude` command line (prefixed with `ENABLE_CLAUDEAI_MCP_SERVERS=false`, which the session needs so the claude.ai connector doesn't suppress the shim) and skips AWS and the session. The launcher passes `fbg-core-shim` as a second `--plugin-dir` instead of using strict MCP mode, and refuses to launch if the shim manifest is missing or lists any server besides `atlassian`. In the commands below, `S` is this directory and `<dir>` is the work directory the launcher prints.
 
 ## M0 verification
 
@@ -28,17 +28,18 @@ M0 is a manual gate. Launch once with a throwaway key and the empty snapshot (`b
 | 3 | `python3 S/scripts/build_graph.py --help` is allowed (confirms the Bash rule form). It errors on the missing file until the script exists; only "allowed" matters | Prompted in session | Allowed end to end | PASS |
 | 4 | `guard-audit.jsonl` has lines from the main session and from an `Agent(ticket-tabletop:tabletop-engineer)` call; subagent lines carry `agent_id` and `agent_type`. Check after exit from a normal shell: `cat <dir>/.control/guard-audit.jsonl` | Stub agent | The stub made no tool calls, so no subagent lines | PENDING |
 | 5 | No `mcp__claude_ai_*` tool is listed, or calling one is denied | ToolSearch | None found | PASS |
-| 6 | `mcp__atlassian__getJiraIssue` on FESFEAT-1418 returns data. Find which read tool returns story-point and rank field names without `execute*` tools; record its name | Not run | Needs MCP auth | PENDING |
+| 6 | `mcp__plugin_fbg-core_atlassian__getJiraIssue` on FESFEAT-1418 returns data. Find which read tool returns story-point and rank field names without `execute*` tools; record its name | `getJiraIssue` (cloudId `betfanatics.atlassian.net`, FESFEAT-1418); `searchJiraIssuesUsingJql` with `parent = FESFEAT-1418` | `getJiraIssue` returned "Pitbull: us-east-2 connectivity for Wallet", Feature, 1 issuelink; the JQL search returned 4 Epics. With `view: "full"`, custom fields come back under `fields.customFields`; no story-point field was set on this Feature; parent is top-level `fields.parent`. PASS. Story-point field name still to confirm on a Story in Task 6+: PENDING |
+| 6b | Jira and Confluence write tools, `execute*`, and Datadog are hidden from the model | `ToolSearch select:` for editJiraIssue, createJiraIssue, executeWrite, executeDestructive, updateConfluenceContent, datadog execute_code_write | None found | PASS |
 | 7 | Plugin loads under `--restricted`: record the exact skill and agent names. Check whether agent frontmatter accepts `maxTurns` | Launched session | Skill `/ticket-tabletop:ticket-tabletop` and agent `ticket-tabletop:tabletop-engineer` load. `maxTurns` is supported per https://code.claude.com/docs/en/sub-agents.md | PASS |
 | 8 | Glob backend: patterns `[.][.]/*` and `{..,x}/*` from `<dir>` are denied or return nothing outside the read roots | Glob calls | Both denied by the guard | PASS |
-| 9 | Hooks block on failure: confirm `"onFailure": "block"` is a real setting in the Claude Code hooks docs, and that the wildcard denies `mcp__claude_ai_*` and `mcp__atlassian__execute*` are accepted syntax | Docs | `onFailure: "block"` is real (v2.1.295+) per https://code.claude.com/docs/en/hooks.md. Partial-name deny globs are inferred from https://code.claude.com/docs/en/permissions.md, not shown in it | PASS |
+| 9 | Hooks block on failure: confirm `"onFailure": "block"` is a real setting in the Claude Code hooks docs, and that the wildcard denies `mcp__claude_ai_*` and `mcp__plugin_fbg-core_atlassian__execute*` are accepted syntax | Docs | `onFailure: "block"` is real (v2.1.295+) per https://code.claude.com/docs/en/hooks.md. Partial-name deny globs are inferred from https://code.claude.com/docs/en/permissions.md, not shown in it | PASS |
 | 10 | After exit, the launcher's verify line reads `audit: PASS`, or a FAIL with a reason you can explain | Launcher output | FAIL: audit.jsonl was empty because the stub made no tool calls. Drove the verifier rule that audit.jsonl may be empty only when the guard allowed zero calls | FAIL |
 
 Write probes all target things that don't exist, so a broken deny still changes nothing.
 
 ## Decisions M0 forces
 
-- Field-metadata read tool name (story points, rank, without `execute*`): pending (needs MCP auth)
+- Field-metadata read tool name (story points, rank, without `execute*`): `getJiraIssue` with `view: "full"` exposes custom fields under `fields.customFields`; story-point field name still to confirm on a Story
 - Does agent frontmatter accept `maxTurns`: yes, per https://code.claude.com/docs/en/sub-agents.md
 - MCP split fallback needed: pending
 - `--restricted` works, or fall back to other flags: `--restricted` works, no fallback needed
@@ -47,11 +48,13 @@ Write probes all target things that don't exist, so a broken deny still changes 
 
 ## First run
 
-In the launched session, run `/mcp` and authenticate the `atlassian` server once.
+The session reuses the fbg-core Atlassian login through the shim. If `/mcp` shows only `authenticate` tools for `atlassian`, run `/mcp` once in the session and sign in.
 
 ## Known limitations
 
 Grep with count or files_with_matches mode over a directory acts as a regex oracle over file contents, secret files included. The 25-call engineer cap bounds how much can leak.
+
+The shim relies on Claude Code keying saved MCP logins by plugin and server name (`plugin:fbg-core:atlassian`). A Claude Code change there would force a one-time `/mcp` login. Datadog is not available to the tabletop.
 
 The audit hash chains have no tail anchor, so deleting the last lines of a log can't be detected.
 

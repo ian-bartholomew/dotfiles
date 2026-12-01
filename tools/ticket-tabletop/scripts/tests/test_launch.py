@@ -6,15 +6,20 @@ import json
 import os
 import stat
 import subprocess
+import shutil
+import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from helpers import SKILL, TabletopTestCase
 
 from tabletop_guard import load_guard_config
-from tabletop_lib import ENGINEER, SESSION_SCRIPTS, TabletopError
-from launch import build_argv, main, read_dirs, parse_accounts, parse_args, pick_dir, render_settings, restricted_flags
+from tabletop_lib import (ATLASSIAN_DENY_TOOLS, ATLASSIAN_PREFIX, ATLASSIAN_READ_TOOLS, ENGINEER, SESSION_SCRIPTS,
+                          TabletopError)
+import launch
+from launch import build_argv, check_shim, main, read_dirs, parse_accounts, parse_args, pick_dir, render_settings, restricted_flags
 
 TEMPLATE = (SKILL / "templates" / "tabletop-settings.json").read_text()
 NOW = datetime(2026, 11, 30, 15, 2, tzinfo=timezone.utc)
@@ -27,12 +32,14 @@ def mode(p: Path) -> int:
 class FakeRunner:
     def __init__(self, help_text="usage: claude --restricted", sts=None, session_rc=0):
         self.calls = []
+        self.kws = []
         self.help_text = help_text
         self.sts = list(sts or [])
         self.session_rc = session_rc
 
     def __call__(self, argv, **kw):
         self.calls.append(argv)
+        self.kws.append(kw)
         if argv[-1:] == ["--help"]:
             return subprocess.CompletedProcess(argv, 0, stdout=self.help_text, stderr="")
         if argv[:3] == ["aws", "sts", "get-caller-identity"]:
@@ -108,7 +115,7 @@ class SettingsTests(TabletopTestCase):
         allow = render_settings(TEMPLATE, self.dir, SKILL, None)["permissions"]["allow"]
         bash = [r for r in allow if r.startswith("Bash(")]
         self.assertTrue(all(r.startswith(f"Bash(python3 {SKILL}/scripts/") for r in bash))
-        self.assertFalse([r for r in allow if "plugin_fbg-core" in r or "claude_ai" in r])
+        self.assertFalse([r for r in allow if "claude_ai" in r or "datadog" in r])
 
     def test_settings_bash_rule_per_script(self):
         allow = render_settings(TEMPLATE, self.dir, SKILL, None)["permissions"]["allow"]
@@ -129,10 +136,19 @@ class SettingsTests(TabletopTestCase):
 
     def test_settings_denies(self):
         deny = render_settings(TEMPLATE, self.dir, SKILL, None)["permissions"]["deny"]
-        for rule in ("mcp__plugin_fbg-core_atlassian", "mcp__claude_ai_*", "mcp__atlassian__execute*"):
+        for rule in ("mcp__plugin_fbg-core_datadog", "mcp__claude_ai_*"):
             self.assertIn(rule, deny)
+        for tool in ATLASSIAN_DENY_TOOLS:
+            self.assertIn(ATLASSIAN_PREFIX + tool, deny)
+        self.assertNotIn("mcp__plugin_fbg-core_atlassian", deny)
+        self.assertFalse([r for r in deny if r.startswith("mcp__atlassian__")])
         for name in (".control/**", ".claude/**", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"):
             self.assertIn(f"Edit(/{self.dir}/{name})", deny)
+
+    def test_settings_mcp_allow_is_exactly_the_read_tools(self):
+        allow = render_settings(TEMPLATE, self.dir, SKILL, None)["permissions"]["allow"]
+        self.assertEqual(sorted(r for r in allow if r.startswith("mcp__")),
+                         sorted(ATLASSIAN_PREFIX + t for t in ATLASSIAN_READ_TOOLS))
 
     def test_settings_have_no_write_rules(self):
         settings = render_settings(TEMPLATE, self.dir, SKILL, self.root / "projects" / "p1")
@@ -178,6 +194,13 @@ class FlagTests(TabletopTestCase):
         argv = build_argv("claude", self.dir, "FAKE-1", ["--restricted"], "p1", self.dir / "snapshot-input.json")
         self.assertEqual(argv[:2], ["claude", "--restricted"])
         self.assertIn(str(SKILL), argv)
+        self.assertNotIn("--strict-mcp-config", argv)
+        self.assertNotIn("--mcp-config", argv)
+        plugin_dirs = [argv[i + 1] for i, a in enumerate(argv) if a == "--plugin-dir"]
+        self.assertEqual(plugin_dirs, [str(SKILL), str(SKILL / "fbg-core-shim")])
+        self.assertTrue(argv.index("--plugin-dir") < argv.index("--permission-mode"))
+        with_dirs = build_argv("claude", self.dir, "FAKE-1", [], None, None, [str(self.root)])
+        self.assertTrue(with_dirs.index("--add-dir") < with_dirs.index("--plugin-dir"))
         self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
         self.assertEqual(
             argv[-1],
@@ -202,19 +225,23 @@ class MainTests(TabletopTestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(len(runner.calls), 1)
         self.assertEqual(mode(d / ".control"), 0o555)
-        for name in ("tabletop-settings.json", "mcp.json", "accounts.json"):
+        for name in ("tabletop-settings.json", "accounts.json"):
             self.assertEqual(mode(d / ".control" / name), 0o444)
         self.assertEqual(mode(d / ".control" / "audit.jsonl"), 0o644)
         self.assertEqual(mode(d / ".control" / "guard-audit.jsonl"), 0o644)
         state = json.loads((d / "state.json").read_text())
         self.assertEqual((state["status"], state["phase"], state["key"]), ("in-progress", "start", "FAKE-1"))
+        self.assertFalse((d / ".control" / "mcp.json").exists())
         self.assertEqual(json.loads((d / ".control" / "accounts.json").read_text()), {"accounts": {}})
 
     def test_dry_run_prints_argv(self):
         (self.root / "tabletops" / "FAKE-1-2026-11-30").rmdir()
         self.run_main()
         self.assertIn("--permission-mode dontAsk", self.out)
-        self.assertIn("--strict-mcp-config", self.out)
+        self.assertNotIn("--strict-mcp-config", self.out)
+        self.assertNotIn("--mcp-config", self.out)
+        self.assertTrue(self.out.startswith("ENABLE_CLAUDEAI_MCP_SERVERS=false "))
+        self.assertIn(f"--plugin-dir {SKILL}/fbg-core-shim", self.out)
 
     def test_dry_run_accounts_placeholder(self):
         (self.root / "tabletops" / "FAKE-1-2026-11-30").rmdir()
@@ -268,6 +295,9 @@ class MainTests(TabletopTestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(runner.calls[0][-1:], ["--help"])
         self.assertEqual(runner.calls[1][1], "--restricted")
+        self.assertEqual(runner.kws[1]["env"]["ENABLE_CLAUDEAI_MCP_SERVERS"], "false")
+        self.assertNotIn("env", runner.kws[2])
+        self.assertNotIn("ENABLE_CLAUDEAI_MCP_SERVERS", os.environ)
         self.assertTrue(runner.calls[2][-2:] == [str(self.root / "tabletops/FAKE-1-2026-11-30"), "--stamp"])
 
     def test_session_failure_propagates_and_still_verifies(self):
@@ -371,7 +401,7 @@ class MainTests(TabletopTestCase):
         cfg = load_guard_config(self.root / "tabletops/FAKE-1-2026-11-30/.control/tabletop-settings.json")
         self.assertIn(["python3", f"{SKILL}/scripts/build_graph.py"], cfg.bash_prefixes)
         self.assertEqual(
-            cfg.mcp_allowed, {"mcp__atlassian__getJiraIssue", "mcp__atlassian__searchJiraIssuesUsingJql"}
+            cfg.mcp_allowed, {ATLASSIAN_PREFIX + t for t in ATLASSIAN_READ_TOOLS}
         )
         self.assertEqual(cfg.agent_types, {ENGINEER})
         d = str(self.root / "tabletops/FAKE-1-2026-11-30")
@@ -386,3 +416,47 @@ class MainTests(TabletopTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShimTests(TabletopTestCase):
+    def make_skill(self, servers=None):
+        skill = self.root / "skill"
+        shutil.copytree(SKILL / "templates", skill / "templates")
+        if servers is not None:
+            manifest = skill / "fbg-core-shim" / ".claude-plugin" / "plugin.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({"name": "fbg-core", "mcpServers": servers}))
+        return skill
+
+    def test_real_shim_is_valid(self):
+        check_shim(SKILL)
+        manifest = json.loads((SKILL / "fbg-core-shim" / ".claude-plugin" / "plugin.json").read_text())
+        self.assertEqual(manifest["name"], "fbg-core")
+
+    def test_missing_shim_refused_with_path(self):
+        skill = self.make_skill()
+        with self.assertRaises(TabletopError) as cm:
+            check_shim(skill)
+        self.assertIn(str(skill / "fbg-core-shim" / ".claude-plugin" / "plugin.json"), str(cm.exception))
+
+    def test_extra_server_refused(self):
+        skill = self.make_skill({"atlassian": {}, "datadog": {}})
+        self.assertRaises(TabletopError, check_shim, skill)
+
+    def test_wrong_server_refused(self):
+        self.assertRaises(TabletopError, check_shim, self.make_skill({"datadog": {}}))
+
+    def test_unreadable_manifest_refused(self):
+        skill = self.make_skill({"atlassian": {}})
+        (skill / "fbg-core-shim" / ".claude-plugin" / "plugin.json").write_text("{nope")
+        self.assertRaises(TabletopError, check_shim, skill)
+
+    def test_main_refuses_launch_when_shim_missing(self):
+        (self.root / "tabletops" / "FAKE-1-2026-11-30").rmdir()
+        runner = FakeRunner()
+        with mock.patch.object(launch, "SKILL_DIR", self.make_skill()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            rc = main(["FAKE-1", "--dry-run"], runner=runner, now=NOW)
+        self.assertEqual(rc, 2)
+        self.assertEqual(runner.calls, [])
+        self.assertFalse((self.root / "tabletops" / "FAKE-1-2026-11-30").exists())
