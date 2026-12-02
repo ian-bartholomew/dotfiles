@@ -301,7 +301,8 @@ class MainTests(TabletopTestCase):
         snap = self.root / "snap.json"
         snap.write_text("{}")
         self.run_main("--snapshot", str(snap))
-        self.assertEqual((self.root / "tabletops/FAKE-1-2026-11-30/snapshot-input.json").read_text(), "{}")
+        self.assertEqual((self.root / "tabletops/FAKE-1-2026-11-30/tmp/snapshot-input.json").read_text(), "{}")
+        self.assertIn("--snapshot " + str(self.root / "tabletops/FAKE-1-2026-11-30/tmp/snapshot-input.json"), self.out)
 
     def test_real_run_executes_session_then_verify(self):
         (self.root / "tabletops" / "FAKE-1-2026-11-30").rmdir()
@@ -383,13 +384,14 @@ class MainTests(TabletopTestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             rc = main(["FAKE-1", "--dry-run", "--resume", "yes", "--snapshot", str(snap)], runner=FakeRunner(), now=NOW)
         self.assertEqual(rc, 2)
-        self.assertFalse((d / "snapshot-input.json").exists())
+        self.assertFalse((d / "tmp" / "snapshot-input.json").exists())
 
     def test_snapshot_same_file_exit_2(self):
         d = self.root / "tabletops" / "FAKE-1-2026-11-30"
         d.rmdir()
         self.run_main()
-        snap = d / "snapshot-input.json"
+        snap = d / "tmp" / "snapshot-input.json"
+        snap.parent.mkdir()
         snap.write_text("{}")
         os.chmod(d / ".control", 0o755)
         with contextlib.redirect_stderr(io.StringIO()):

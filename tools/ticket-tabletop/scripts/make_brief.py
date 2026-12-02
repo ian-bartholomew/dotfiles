@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
-from tabletop_lib import (Ledger, TabletopError, atomic_write_json, cli_main, extract_ac, load_kinds, load_state,
-                          read_json, resolve_dir)
+from tabletop_lib import (KEY_RE, Ledger, TabletopError, atomic_write_json, cli_main, extract_ac, load_kinds,
+                          load_state, read_json, resolve_dir)
 from world import base_versions, visible
 
 SKILL = Path(__file__).resolve().parent.parent
@@ -64,10 +65,15 @@ def main(argv: list) -> None:
     if len(argv) != 2:
         raise TabletopError("usage: make_brief.py <dir> <KEY>")
     dir = resolve_dir(argv[0])
-    brief = make_brief(dir, argv[1])
+    key = argv[1]
+    if not KEY_RE.fullmatch(key):
+        raise TabletopError(f"bad ticket key: {key!r}")
+    brief = make_brief(dir, key)
     out = dir / "runs" / "default" / "briefs"
     out.mkdir(parents=True, exist_ok=True)
-    path = out / f"{argv[1]}.json"
+    path = out / f"{key}.json"
+    if Path(os.path.realpath(path)).parent != Path(os.path.realpath(out)):
+        raise TabletopError(f"brief path escapes {out}")
     atomic_write_json(path, brief)
     print(path)
 

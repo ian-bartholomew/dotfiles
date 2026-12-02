@@ -42,6 +42,8 @@ SESSION_SCRIPTS = [
 ]
 
 ZERO_HASH = "0" * 64
+KEY_RE = re.compile(r"^[A-Z][A-Z0-9]+-[0-9]+$")
+SESSION_DIR_VAR = "TABLETOP_SESSION_DIR"
 
 
 class TabletopError(Exception):
@@ -97,12 +99,33 @@ def load_dismissed(path: Path) -> set:
 
 
 def resolve_dir(path: str, bases: list | None = None) -> Path:
+    """A run dir is a direct child of a tabletops base. In a launched session it must be that session's dir."""
+    real = Path(os.path.realpath(path))
+    pinned = os.environ.get(SESSION_DIR_VAR)
+    if pinned and real != Path(os.path.realpath(pinned)):
+        raise TabletopError(f"{path} is not this session's run dir")
+    for base in bases if bases is not None else default_bases():
+        if real.parent == Path(os.path.realpath(base)):
+            return real
+    raise TabletopError(f"{path} does not resolve to a run dir inside an allowed tabletops directory")
+
+
+def inside_bases(path: str, bases: list | None = None) -> bool:
     real = Path(os.path.realpath(path))
     for base in bases if bases is not None else default_bases():
         real_base = Path(os.path.realpath(base))
-        if real != real_base and real_base in real.parents:
-            return real
-    raise TabletopError(f"{path} does not resolve inside an allowed tabletops directory")
+        if real == real_base or real_base in real.parents:
+            return True
+    return False
+
+
+def require_inside(path: str, root: Path) -> Path:
+    """Refuse an input file unless its realpath is under root, so a script never opens a file the session names
+    outside its run dir."""
+    real = Path(os.path.realpath(path))
+    if Path(os.path.realpath(root)) not in real.parents:
+        raise TabletopError(f"{path} must be a file under {root}")
+    return real
 
 
 def atomic_write_json(path: Path, obj) -> None:

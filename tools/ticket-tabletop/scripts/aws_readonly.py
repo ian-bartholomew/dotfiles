@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from tabletop_lib import Ledger, TabletopError, cli_main, read_json, resolve_dir  # noqa: E402
+from tabletop_lib import Ledger, TabletopError, cli_main, inside_bases, read_json, resolve_dir  # noqa: E402
 
 SKILL = Path(__file__).resolve().parents[1]
 PARAM_NAME_RE = re.compile(r"^[a-z0-9-]+$")
@@ -104,6 +105,12 @@ def call(dir: Path, account: str, service: str, operation: str, args: list, regi
     ledger = Ledger(dir / "setup-ledger.jsonl", "setup")
     note = f"{service} {operation} {account} {region}"
 
+    try:
+        control_mode = stat.S_IMODE(os.stat(dir / ".control").st_mode)
+    except OSError:
+        control_mode = None
+    if control_mode != 0o555:
+        _reject(ledger, note, "control directory is not the launcher's read-only one")
     control = read_json(dir / ".control" / "accounts.json", {}) or {}
     accounts = control.get("accounts", {})
     if account not in accounts or not accounts[account].get("profile"):
@@ -141,6 +148,8 @@ def call(dir: Path, account: str, service: str, operation: str, args: list, regi
             continue
         if not isinstance(path, str) or not os.path.isabs(path) or not os.path.isfile(path):
             _reject(ledger, note, f"pinned {field} is not an existing absolute file", "error")
+        if inside_bases(path):
+            _reject(ledger, note, f"pinned {field} is inside a tabletops directory")
         env[var] = path
 
     timed_out = False

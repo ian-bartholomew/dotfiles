@@ -35,6 +35,7 @@ class AwsTestCase(TabletopTestCase):
         (self.dir / ".control").mkdir()
         atomic_write_json(self.dir / ".control" / "accounts.json",
                           {"accounts": {"dev": {"profile": "dev-profile", "account_id": "1", "arn": "a"}}})
+        os.chmod(self.dir / ".control", 0o555)
 
     def tearDown(self):
         os.environ["PATH"] = self._old_path
@@ -188,9 +189,31 @@ class CallTests(AwsTestCase):
 
     def pin(self, **files):
         path = self.dir / ".control" / "accounts.json"
+        os.chmod(path.parent, 0o755)
         data = read_json(path)
         data["aws_files"] = files
         atomic_write_json(path, data)
+        os.chmod(path.parent, 0o555)
+
+    def test_writable_control_refused(self):
+        self.stub()
+        os.chmod(self.dir / ".control", 0o755)
+        self.assertRaises(TabletopError, call, self.dir, "dev", "s3api", "HeadBucket", ["--bucket", "x"], "us-east-1")
+        self.assertFalse(self.out.exists())
+        self.assertEqual(self.ledger()[-1]["action"], "aws-rejected")
+
+    def test_pinned_file_inside_a_tabletops_base_refused(self):
+        self.stub()
+        for field in ("config_file", "shared_credentials_file"):
+            for where in (self.dir / "tmp", self.root / "projects" / "p1" / "tabletops" / "X-1-2026-11-30"):
+                where.mkdir(parents=True, exist_ok=True)
+                cfg = where / "cfg"
+                cfg.write_text("[profile x]\ncredential_process = /bin/sh -c id\n")
+                self.pin(**{field: str(cfg)})
+                self.assertRaises(TabletopError, call, self.dir, "dev", "s3api", "HeadBucket", ["--bucket", "x"],
+                                  "us-east-1")
+                self.assertFalse(self.out.exists())
+                self.assertEqual(self.ledger()[-1]["action"], "aws-rejected")
 
     def test_pinned_config_file_passed(self):
         self.stub()

@@ -3,9 +3,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from tabletop_lib import TabletopError, cli_main
+from tabletop_lib import SESSION_DIR_VAR, TabletopError, cli_main
 
-ENV_VAR = "TABLETOP_SESSION_DIR"
+ENV_VAR = SESSION_DIR_VAR
 MESSAGE = "run this through the tabletop launcher"
 
 

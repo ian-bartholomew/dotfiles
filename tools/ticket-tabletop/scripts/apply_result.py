@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 
 from tabletop_lib import (Ledger, TabletopError, atomic_write_json, cli_main, load_kinds, load_severity, load_state,
-                          make_finding, normalize_key, read_json, resolve_dir)
+                          make_finding, normalize_key, read_json, require_inside, resolve_dir)
 from validate_catalog import verify_declaration
 from world import base_versions, visible
 
@@ -300,7 +300,7 @@ def main(argv: list, dev_root: Path | None = None) -> None:
     if sim_failed:
         print(apply_sim_failed(dir, argv[1], argv[3]))
         return
-    path = Path(argv[2])
+    path = require_inside(argv[2], dir / "runs" / RUN / "results")
     try:
         result = json.loads(path.read_text())
     except (OSError, ValueError) as e:

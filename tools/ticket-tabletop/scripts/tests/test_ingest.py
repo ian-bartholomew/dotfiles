@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 from helpers import FIXTURES, SKILL, TabletopTestCase
 
 from ingest_llm import ingest
+from ingest_llm import main as ingest_main
 from tabletop_lib import Ledger, TabletopError
 
 FEATURE = FIXTURES / "feature"
@@ -221,10 +225,36 @@ class IngestTests(TabletopTestCase):
         self.assertIn("catalog-run.run", self.rejected("catalog-run", run))
         self.assertFalse((self.dir / "catalog-runs").exists())
 
+    def test_cli_input_must_be_in_run_tmp(self):
+        leak = {"root": "SECRET-VALUE-1", "token": "hunter2"}
+        outside = self.put("leak.json", leak)
+        in_dir = self.dir / "leak.json"
+        in_dir.write_text(json.dumps(leak))
+        (self.dir / "tmp").mkdir()
+        link = self.dir / "tmp" / "link.json"
+        link.symlink_to(outside)
+        for src in (outside, in_dir, link, self.root / "missing.json"):
+            with self.subTest(src=src), mock.patch.object(Path, "read_text", side_effect=AssertionError("opened")):
+                with self.assertRaises(TabletopError) as cm:
+                    ingest_main([str(self.dir), "snapshot", str(src)])
+                self.assertNotIn("SECRET-VALUE", str(cm.exception))
+                self.assertNotIn("hunter2", str(cm.exception))
+        self.assertFalse((self.dir / "snapshot.json").exists())
+
+    def test_cli_input_in_run_tmp_ingests(self):
+        (self.dir / "tmp").mkdir()
+        src = self.dir / "tmp" / "snapshot.json"
+        src.write_text((FEATURE / "snapshot.json").read_text())
+        with contextlib.redirect_stdout(io.StringIO()):
+            ingest_main([str(self.dir), "snapshot", str(src)])
+        self.assertTrue((self.dir / "snapshot.json").exists())
+
     def test_cli_exits_2_with_reason_on_stderr(self):
         snap = self.snap()
         snap["method"] = ["parent"]
-        src = self.put("snap.json", snap)
+        (self.dir / "tmp").mkdir()
+        src = self.dir / "tmp" / "snap.json"
+        src.write_text(json.dumps(snap))
         proc = subprocess.run([sys.executable, str(SKILL / "scripts" / "ingest_llm.py"), str(self.dir), "snapshot",
                                str(src)], capture_output=True, text=True, env=dict(os.environ))
         self.assertEqual(proc.returncode, 2)

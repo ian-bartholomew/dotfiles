@@ -16,6 +16,8 @@ from tabletop_lib import (
     ATLASSIAN_PREFIX,
     ATLASSIAN_READ_TOOLS,
     ENGINEER,
+    KEY_RE,
+    SESSION_DIR_VAR,
     SESSION_SCRIPTS,
     SHIM_DIR_NAME,
     SKILL_NAME,
@@ -26,11 +28,9 @@ from tabletop_lib import (
 )
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
-KEY_RE = re.compile(r"^[A-Z][A-Z0-9]+-[0-9]+$")
 NAME_RE = re.compile(r"^[a-z0-9-]+$")
 PROFILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 SESSION_ENV_VAR = "ENABLE_CLAUDEAI_MCP_SERVERS"
-SESSION_DIR_VAR = "TABLETOP_SESSION_DIR"
 TOOLS = "Read,Grep,Glob,Write,Edit,Bash,Agent,AskUserQuestion,ToolSearch"
 
 
@@ -225,7 +225,8 @@ def prepare_dir(dir: Path, resume: bool, args, settings: dict, accounts: dict, n
         os.chmod(control / name, 0o644)
     snapshot = None
     if args.snapshot:
-        snapshot = dir / "snapshot-input.json"
+        (dir / "tmp").mkdir(exist_ok=True)
+        snapshot = dir / "tmp" / "snapshot-input.json"
         try:
             shutil.copyfile(args.snapshot, snapshot)
         except shutil.SameFileError:

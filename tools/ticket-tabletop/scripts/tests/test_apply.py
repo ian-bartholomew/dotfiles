@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+from pathlib import Path
 from unittest import mock
 
 from helpers import FIXTURES, SKILL, TabletopTestCase
@@ -156,8 +157,34 @@ class ApplyTests(TabletopTestCase):
                 self.assertEqual((self.dir / "state.json").read_bytes(), state_bytes)
                 self.assertEqual(self.ledger.read_bytes(), ledger_bytes)
 
+    def test_result_file_must_be_in_results_dir(self):
+        outside = self.root / "FAKE-11.json"
+        outside.write_text(json.dumps(R11))
+        tmp = self.dir / "tmp"
+        tmp.mkdir()
+        (tmp / "FAKE-11.json").write_text(json.dumps(R11))
+        results = self.dir / "runs" / "default" / "results"
+        results.mkdir(parents=True)
+        link = results / "link.json"
+        link.symlink_to(outside)
+        for src in (outside, tmp / "FAKE-11.json", link):
+            with self.subTest(src=src), mock.patch.object(Path, "read_text", side_effect=AssertionError("opened")):
+                with self.assertRaises(TabletopError):
+                    apply_result.main([str(self.dir), "FAKE-11", str(src)], dev_root=DEV)
+        self.assertNotIn("applied", load_state(self.dir))
+
+    def test_result_file_in_results_dir_applies(self):
+        results = self.dir / "runs" / "default" / "results"
+        results.mkdir(parents=True)
+        (results / "FAKE-11.json").write_text(json.dumps(R11))
+        with contextlib.redirect_stdout(io.StringIO()):
+            apply_result.main([str(self.dir), "FAKE-11", str(results / "FAKE-11.json")], dev_root=DEV)
+        self.assertIn("FAKE-11", load_state(self.dir)["applied"])
+
     def test_malformed_json_rejected(self):
-        bad = self.root / "FAKE-11.json"
+        results = self.dir / "runs" / "default" / "results"
+        results.mkdir(parents=True)
+        bad = results / "FAKE-11.json"
         bad.write_text(json.dumps(R11)[:40])
         state_bytes = (self.dir / "state.json").read_bytes()
         r = self.cli("FAKE-11", str(bad))

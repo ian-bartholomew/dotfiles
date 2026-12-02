@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import unittest
+from unittest import mock
 
 from helpers import TabletopTestCase
 from tabletop_lib import (
@@ -30,6 +32,28 @@ class TestResolveDir(TabletopTestCase):
     def test_base_itself_refused(self):
         with self.assertRaises(TabletopError):
             resolve_dir(str(self.dir.parent))
+
+    def test_nested_dir_refused(self):
+        (self.dir / "evil").mkdir()
+        with self.assertRaises(TabletopError):
+            resolve_dir(str(self.dir / "evil"))
+        with mock.patch.dict(os.environ, {"TABLETOP_SESSION_DIR": str(self.dir)}):
+            with self.assertRaises(TabletopError):
+                resolve_dir(str(self.dir / "evil"))
+
+    def test_session_dir_pins_the_run(self):
+        other = self.dir.parent / "FAKE-2-2026-11-30"
+        other.mkdir()
+        with mock.patch.dict(os.environ, {"TABLETOP_SESSION_DIR": str(self.dir)}):
+            self.assertEqual(resolve_dir(str(self.dir)), self.dir)
+            with self.assertRaises(TabletopError):
+                resolve_dir(str(other))
+        self.assertEqual(resolve_dir(str(other)), other)
+
+    def test_project_run_dir_ok(self):
+        run = self.root / "projects" / "p1" / "tabletops" / "FAKE-1-2026-11-30"
+        run.mkdir(parents=True)
+        self.assertEqual(resolve_dir(str(run)), run)
 
 
 class TestChain(TabletopTestCase):

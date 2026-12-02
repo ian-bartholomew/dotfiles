@@ -5,11 +5,11 @@ import re
 import sys
 from pathlib import Path
 
-from tabletop_lib import (Ledger, TabletopError, atomic_write_json, cli_main, commit_state, html_to_text, load_kinds,
-                          load_state, looks_like_html, normalize_key, read_json, resolve_dir)
+from tabletop_lib import (KEY_RE, Ledger, TabletopError, atomic_write_json, cli_main, commit_state, html_to_text,
+                          load_kinds, load_state, looks_like_html, normalize_key, read_json, require_inside,
+                          resolve_dir)
 
 SKILL = Path(__file__).resolve().parent.parent
-KEY_RE = re.compile(r"^[A-Z][A-Z0-9]+-[0-9]+$")
 FINDING_ID_RE = re.compile(r"^F-[0-9]+$")
 ENTRY_ID_RE = re.compile(r"^E-[0-9]+$")
 CATALOG_ID_RE = re.compile(r"^C-[0-9]+$")
@@ -397,7 +397,8 @@ def ingest(dir: Path, kind: str, src: Path) -> Path:
 def main(argv: list) -> None:
     if len(argv) != 3:
         raise TabletopError("usage: ingest_llm.py <dir> <kind> <file>")
-    print(ingest(resolve_dir(argv[0]), argv[1], Path(argv[2])))
+    dir = resolve_dir(argv[0])
+    print(ingest(dir, argv[1], require_inside(argv[2], dir / "tmp")))
 
 
 if __name__ == "__main__":

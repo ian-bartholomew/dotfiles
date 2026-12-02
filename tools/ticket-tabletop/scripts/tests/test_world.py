@@ -4,6 +4,7 @@ import contextlib
 import copy
 import io
 import json
+from unittest import mock
 
 from helpers import FIXTURES, SKILL, TabletopTestCase
 
@@ -191,6 +192,15 @@ class WorldTests(TabletopTestCase):
 
         with self.assertRaises(TabletopError):
             make_brief.main([str(self.dir), "FAKE-17"])
+
+    def test_brief_key_must_be_a_ticket_key(self):
+        target = self.root / "victim"
+        for key in (str(target), "../../../victim", "FAKE-2/../../x", "fake-2"):
+            with self.subTest(key=key), mock.patch.object(make_brief, "make_brief", return_value={}):
+                with self.assertRaises(TabletopError), contextlib.redirect_stdout(io.StringIO()):
+                    make_brief.main([str(self.dir), key])
+        self.assertFalse((self.root / "victim.json").exists())
+        self.assertFalse((self.dir / "runs").exists())
 
 
 if __name__ == "__main__":
