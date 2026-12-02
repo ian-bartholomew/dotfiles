@@ -7,6 +7,8 @@ import re
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+
 from tabletop_lib import ATLASSIAN_PREFIX, ATLASSIAN_READ_TOOLS, chain_verify, cli_main, resolve_dir, TabletopError
 
 PLACEHOLDER = "Audit: pending verification"

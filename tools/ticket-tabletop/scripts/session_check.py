@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
+
+sys.dont_write_bytecode = True
 
 from tabletop_lib import SESSION_DIR_VAR, TabletopError, cli_main
 

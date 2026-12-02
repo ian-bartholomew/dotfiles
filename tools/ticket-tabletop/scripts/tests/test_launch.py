@@ -97,6 +97,15 @@ class PickDirTests(TabletopTestCase):
         (d / "state.json").write_text(json.dumps({"status": status}))
         return d
 
+    def test_pick_dir_corrupt_state_is_a_tabletop_error(self):
+        d = self._existing("in-progress")
+        for body in ("{not json", "[1, 2]"):
+            with self.subTest(body=body):
+                (d / "state.json").write_text(body)
+                with self.assertRaises(TabletopError) as cm:
+                    pick_dir(self.base, "FAKE-1", NOW, "yes")
+                self.assertIn("state.json", str(cm.exception))
+
     def test_pick_dir_complete_gets_hhmm(self):
         self._existing("complete")
         self.assertEqual(pick_dir(self.base, "FAKE-1", NOW, "ask"), (self.base / "FAKE-1-2026-11-30-1502", False))
@@ -281,7 +290,7 @@ class MainTests(TabletopTestCase):
         self.assertIn("--permission-mode dontAsk", self.out)
         self.assertNotIn("--strict-mcp-config", self.out)
         self.assertNotIn("--mcp-config", self.out)
-        self.assertTrue(self.out.startswith("ENABLE_CLAUDEAI_MCP_SERVERS=false "
+        self.assertTrue(self.out.startswith("ENABLE_CLAUDEAI_MCP_SERVERS=false PYTHONDONTWRITEBYTECODE=1 "
                                             f"TABLETOP_SESSION_DIR={self.root / 'tabletops/FAKE-1-2026-11-30'} "))
         self.assertIn(f"--plugin-dir {SKILL}/fbg-core-shim", self.out)
 
@@ -339,6 +348,7 @@ class MainTests(TabletopTestCase):
         self.assertEqual(runner.calls[0][-1:], ["--help"])
         self.assertEqual(runner.calls[1][1], "--restricted")
         self.assertEqual(runner.kws[1]["env"]["ENABLE_CLAUDEAI_MCP_SERVERS"], "false")
+        self.assertEqual(runner.kws[1]["env"]["PYTHONDONTWRITEBYTECODE"], "1")
         self.assertEqual(runner.kws[1]["env"]["TABLETOP_SESSION_DIR"], str(self.root / "tabletops/FAKE-1-2026-11-30"))
         self.assertNotIn("TABLETOP_SESSION_DIR", os.environ)
         self.assertNotIn("env", runner.kws[2])

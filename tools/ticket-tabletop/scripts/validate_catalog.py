@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
+
+sys.dont_write_bytecode = True
 
 from tabletop_lib import (Ledger, TabletopError, _split_key, atomic_write_json, cli_main, commit_state, is_secret_path,
                           load_kinds, load_state, normalize_key, read_json, resolve_dir)

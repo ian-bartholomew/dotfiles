@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 import uuid
 from pathlib import Path
+
+sys.dont_write_bytecode = True
 
 from tabletop_lib import (Ledger, TabletopError, atomic_write_json, cli_main, load_kinds, load_severity, load_state,
                           make_finding, normalize_key, read_json, require_inside, resolve_dir)

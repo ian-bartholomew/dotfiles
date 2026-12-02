@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import heapq
 import statistics
+import sys
 from pathlib import Path
+
+sys.dont_write_bytecode = True
 
 from tabletop_lib import (TabletopError, atomic_write_json, classify_status, cli_main, extract_ac, load_severity,
                           make_finding, read_json, resolve_dir)

@@ -7,6 +7,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+
 
 def summarize(tool_name: str, tool_input: dict) -> str:
     if not isinstance(tool_input, dict):

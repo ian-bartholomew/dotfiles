@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
+sys.dont_write_bytecode = True
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from tabletop_lib import Ledger, TabletopError, cli_main, inside_bases, read_json, resolve_dir  # noqa: E402

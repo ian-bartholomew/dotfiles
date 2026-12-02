@@ -6,6 +6,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+
 from tabletop_lib import (KEY_RE, Ledger, TabletopError, atomic_write_json, cli_main, commit_state, html_to_text,
                           load_kinds, load_state, looks_like_html, normalize_key, read_json, require_inside,
                           resolve_dir)

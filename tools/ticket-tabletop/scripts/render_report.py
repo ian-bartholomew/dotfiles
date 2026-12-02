@@ -4,7 +4,10 @@ import json
 import os
 import re
 import string
+import sys
 from pathlib import Path
+
+sys.dont_write_bytecode = True
 
 from tabletop_lib import (TabletopError, base_for, cli_main, commit_state, dismissed_path, load_dismissed, load_state,
                           read_json, resolve_dir)

@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import copy
 import json
+import sys
 from pathlib import Path
+
+sys.dont_write_bytecode = True
 
 from tabletop_lib import (Ledger, TabletopError, atomic_write_json, cli_main, commit_state, load_kinds, load_severity,
                           load_state, make_finding, normalize_key, read_json, resolve_dir, severity_for)

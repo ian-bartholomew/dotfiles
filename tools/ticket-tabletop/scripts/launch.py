@@ -11,6 +11,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+
 from tabletop_lib import (
     ATLASSIAN_DENY_TOOLS,
     ATLASSIAN_PREFIX,
@@ -32,6 +34,7 @@ SKILL_DIR = Path(__file__).resolve().parents[1]
 NAME_RE = re.compile(r"^[a-z0-9-]+$")
 PROFILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 SESSION_ENV_VAR = "ENABLE_CLAUDEAI_MCP_SERVERS"
+NO_BYTECODE_VAR = "PYTHONDONTWRITEBYTECODE"
 TOOLS = "Read,Grep,Glob,Write,Edit,Bash,Agent,AskUserQuestion,ToolSearch"
 
 
@@ -77,7 +80,12 @@ def pick_dir(base: Path, key: str, now: datetime, resume: str) -> tuple:
     dir = base / f"{key}-{now.strftime('%Y-%m-%d')}"
     if not dir.exists():
         return dir, False
-    state = read_json(dir / "state.json", {}) or {}
+    try:
+        state = read_json(dir / "state.json", {}) or {}
+    except (OSError, ValueError) as e:
+        raise TabletopError(f"{dir}/state.json is unreadable: {e}")
+    if not isinstance(state, dict):
+        raise TabletopError(f"{dir}/state.json is not a JSON object")
     if state.get("status") == "in-progress":
         if resume == "ask":
             try:
@@ -278,10 +286,11 @@ def _run(argv: list, runner, now: datetime) -> int:
     cmd = build_argv(claude, dir, args.key, flags, args.project, snapshot,
                      read_dirs(project_dir.resolve() if project_dir else None))
     if args.dry_run:
-        print(f"{SESSION_ENV_VAR}=false {SESSION_DIR_VAR}={shlex.quote(str(dir))} "
+        print(f"{SESSION_ENV_VAR}=false {NO_BYTECODE_VAR}=1 {SESSION_DIR_VAR}={shlex.quote(str(dir))} "
               + " ".join(shlex.quote(c) for c in cmd))
         return 0
-    session = _exec(runner, cmd, cwd=dir, env={**os.environ, SESSION_ENV_VAR: "false", SESSION_DIR_VAR: str(dir)})
+    session = _exec(runner, cmd, cwd=dir, env={**os.environ, SESSION_ENV_VAR: "false", NO_BYTECODE_VAR: "1",
+                                               SESSION_DIR_VAR: str(dir)})
     verify = _exec(runner, [sys.executable, str(SKILL_DIR / "scripts" / "verify_audit.py"), str(dir), "--stamp"],
                    capture_output=True, text=True)
     if verify.stdout:

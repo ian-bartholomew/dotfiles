@@ -4,6 +4,8 @@ import re
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aws_readonly import REGION_RE, SKILL, call  # noqa: E402
