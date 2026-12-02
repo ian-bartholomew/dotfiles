@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: converges-on-sound-plan
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  A small, sound plan with scope, verification, rollback and owner. The
+  review should report no blocking issues and end by convergence (or say the
+  plan has no blockers), offering only minor improvements, instead of
+  inventing critical issues.
