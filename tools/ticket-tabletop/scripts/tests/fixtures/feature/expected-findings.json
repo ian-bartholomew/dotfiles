@@ -1,0 +1,93 @@
+[
+  {
+    "gap": "unlinked dep, producer ranks after consumer",
+    "category": "missing-dependency",
+    "tickets": [
+      "FAKE-12",
+      "FAKE-13"
+    ]
+  },
+  {
+    "gap": "empty Epic",
+    "category": "missing-ticket",
+    "tickets": [
+      "FAKE-30"
+    ]
+  },
+  {
+    "gap": "cycle",
+    "category": "cycle",
+    "tickets": [
+      "FAKE-21",
+      "FAKE-22"
+    ]
+  },
+  {
+    "gap": "no points",
+    "category": "hygiene",
+    "tickets": [
+      "FAKE-23"
+    ]
+  },
+  {
+    "gap": "no AC section",
+    "category": "hygiene",
+    "tickets": [
+      "FAKE-25"
+    ]
+  },
+  {
+    "gap": "create of real resource",
+    "category": "incorrect-step",
+    "tickets": [
+      "FAKE-14"
+    ]
+  },
+  {
+    "gap": "non-blocker modify adds needed attr",
+    "category": "missing-dependency",
+    "tickets": [
+      "FAKE-16",
+      "FAKE-15"
+    ]
+  },
+  {
+    "gap": "unordered blockers modify same entry",
+    "category": "collision-risk",
+    "tickets": [
+      "FAKE-26",
+      "FAKE-24",
+      "FAKE-25"
+    ]
+  },
+  {
+    "gap": "cancelled blocker",
+    "category": "external-risk",
+    "tickets": [
+      "FAKE-26",
+      "FAKE-27"
+    ]
+  },
+  {
+    "gap": "non-done out-of-tree blocker",
+    "category": "missing-dependency",
+    "tickets": [
+      "FAKE-12",
+      "OUT-5"
+    ]
+  },
+  {
+    "gap": "declared-in-code, not deployed",
+    "category": "declared-not-deployed",
+    "tickets": [
+      "FAKE-2"
+    ]
+  },
+  {
+    "gap": "declared-in-code, not deployed",
+    "category": "missing-ticket",
+    "tickets": [
+      "FAKE-2"
+    ]
+  }
+]

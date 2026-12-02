@@ -1,0 +1,28 @@
+{
+  "ticket": "FAKE-14",
+  "plan": [
+    "Create VPC dev-core with private subnets"
+  ],
+  "actions": [
+    {
+      "step": 1,
+      "action": "create",
+      "catalog_id": "C-008",
+      "new_entry": null,
+      "attrs": {
+        "private_subnets": 3
+      },
+      "evidence": null
+    }
+  ],
+  "ac_results": [
+    {
+      "ac": "VPC dev-core exists with private subnets",
+      "status": "met",
+      "evidence": "VPC created"
+    }
+  ],
+  "step_issues": [],
+  "needs": [],
+  "estimate_points": null
+}

@@ -1,0 +1,22 @@
+{
+  "ticket": "FAKE-25",
+  "plan": [
+    "Attach kms:Decrypt to dev-fanflow-writer"
+  ],
+  "actions": [
+    {
+      "step": 1,
+      "action": "modify",
+      "catalog_id": "C-003",
+      "new_entry": null,
+      "attrs": {
+        "kms_decrypt": true
+      },
+      "evidence": null
+    }
+  ],
+  "ac_results": [],
+  "step_issues": [],
+  "needs": [],
+  "estimate_points": null
+}

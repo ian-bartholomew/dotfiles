@@ -1,0 +1,41 @@
+{
+  "ticket": "FAKE-16",
+  "plan": [
+    "Run the export job against dev-events",
+    "Refuse to run unless the bucket is KMS encrypted"
+  ],
+  "actions": [
+    {
+      "step": 1,
+      "action": "use",
+      "catalog_id": "C-005",
+      "new_entry": null,
+      "attrs": {},
+      "evidence": null
+    }
+  ],
+  "ac_results": [
+    {
+      "ac": "Export job reads dev-events",
+      "status": "met",
+      "evidence": "export reads the bucket"
+    },
+    {
+      "ac": "Export only runs against a KMS-encrypted bucket",
+      "status": "met",
+      "evidence": "encryption check in place"
+    }
+  ],
+  "step_issues": [],
+  "needs": [
+    {
+      "catalog_id": "C-005",
+      "new_entry": null,
+      "required_attrs": {
+        "encryption": "kms"
+      },
+      "reason": "AC 2 requires KMS encryption"
+    }
+  ],
+  "estimate_points": null
+}

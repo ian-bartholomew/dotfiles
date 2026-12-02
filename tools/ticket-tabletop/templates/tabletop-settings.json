@@ -1,0 +1,53 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(/@DIR@/**)",
+      "Read(/@SKILL@/**)",
+      "Read(~/dev/**)",
+      "Read(~/Documents/Work/wiki/**)",
+      "Edit(/@DIR@/tmp/**)",
+      "Edit(/@DIR@/runs/default/results/**)",
+      "AskUserQuestion",
+      "ToolSearch"
+    ],
+    "deny": [
+      "Read(/@DIR@/.control/**)",
+      "Edit(/@DIR@/.control/**)",
+      "Edit(/@DIR@/.claude/**)",
+      "Edit(/@DIR@/.mcp.json)",
+      "Edit(/@DIR@/CLAUDE.md)",
+      "Edit(/@DIR@/CLAUDE.local.md)",
+      "mcp__plugin_fbg-core_datadog",
+      "mcp__claude_ai_*",
+      "WebFetch",
+      "WebSearch",
+      "NotebookEdit"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 @SKILL@/hooks/tabletop_guard.py --settings @DIR@/.control/tabletop-settings.json",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 @SKILL@/hooks/tabletop_audit.py --control @DIR@/.control",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
+}

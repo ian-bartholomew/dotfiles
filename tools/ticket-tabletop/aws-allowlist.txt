@@ -1,0 +1,26 @@
+# service<TAB>Operation<TAB>cli-subcommand<TAB>comma-separated params
+# Anything not listed here is refused by aws_readonly.py.
+# Returns only an HTTP status, no object data.
+s3api	HeadBucket	head-bucket	bucket
+# Returns the bucket region string only.
+s3api	GetBucketLocation	get-bucket-location	bucket
+# Returns role metadata and trust policy, no credentials.
+iam	GetRole	get-role	role-name
+# Returns key metadata only, never key material.
+kms	DescribeKey	describe-key	key-id
+# Returns VPC metadata only, no traffic or instance data.
+ec2	DescribeVpcs	describe-vpcs	filters
+# Returns cluster metadata, not kubeconfig tokens or workloads.
+eks	DescribeCluster	describe-cluster	name
+# Returns instance metadata only, no database contents or passwords.
+rds	DescribeDBInstances	describe-db-instances	db-instance-identifier
+# Returns secret metadata only, never the secret value.
+secretsmanager	DescribeSecret	describe-secret	secret-id
+# Returns parameter metadata only, never parameter values.
+ssm	DescribeParameters	describe-parameters	parameter-filters
+# Returns DNS record sets, including private zone names and TXT records. Metadata, not secrets.
+route53	ListResourceRecordSets	list-resource-record-sets	hosted-zone-id
+# Returns cluster metadata only, no topic data or credentials.
+kafka	DescribeClusterV2	describe-cluster-v2	cluster-arn
+# Returns account id and caller ARN only.
+sts	GetCallerIdentity	get-caller-identity	

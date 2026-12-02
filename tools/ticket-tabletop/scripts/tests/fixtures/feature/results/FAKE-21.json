@@ -1,0 +1,26 @@
+{
+  "ticket": "FAKE-21",
+  "plan": [
+    "Deploy fanflow-api to dev-eks"
+  ],
+  "actions": [
+    {
+      "step": 1,
+      "action": "create",
+      "catalog_id": "C-009",
+      "new_entry": null,
+      "attrs": {},
+      "evidence": null
+    }
+  ],
+  "ac_results": [
+    {
+      "ac": "Deployment fanflow-api is healthy on dev-eks",
+      "status": "met",
+      "evidence": "deployment healthy"
+    }
+  ],
+  "step_issues": [],
+  "needs": [],
+  "estimate_points": null
+}

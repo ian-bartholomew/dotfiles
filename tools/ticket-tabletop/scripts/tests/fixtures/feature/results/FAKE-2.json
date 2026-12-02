@@ -1,0 +1,48 @@
+{
+  "ticket": "FAKE-2",
+  "plan": [
+    "Deploy the API chart into fanflow on dev-eks",
+    "Confirm namespace fanflow is declared",
+    "Read the upstream URL from SSM parameter /fanflow/dev/endpoint"
+  ],
+  "actions": [
+    {
+      "step": 1,
+      "action": "use",
+      "catalog_id": "C-002",
+      "new_entry": null,
+      "attrs": {},
+      "evidence": null
+    },
+    {
+      "step": 2,
+      "action": "exists",
+      "catalog_id": "C-011",
+      "new_entry": null,
+      "attrs": {},
+      "evidence": "fake-infra/main.tf:7"
+    }
+  ],
+  "ac_results": [
+    {
+      "ac": "API pods run in namespace fanflow on dev-eks",
+      "status": "met",
+      "evidence": "dev-eks is real and namespace fanflow is declared"
+    },
+    {
+      "ac": "API reads its upstream URL from SSM parameter /fanflow/dev/endpoint",
+      "status": "met",
+      "evidence": "API reads the upstream URL at startup"
+    }
+  ],
+  "step_issues": [],
+  "needs": [
+    {
+      "catalog_id": "C-007",
+      "new_entry": null,
+      "required_attrs": {},
+      "reason": "AC 2 reads the upstream URL from it"
+    }
+  ],
+  "estimate_points": null
+}

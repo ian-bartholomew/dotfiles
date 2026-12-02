@@ -1,0 +1,28 @@
+{
+  "ticket": "FAKE-15",
+  "plan": [
+    "Enable SSE-KMS on dev-events"
+  ],
+  "actions": [
+    {
+      "step": 1,
+      "action": "modify",
+      "catalog_id": "C-005",
+      "new_entry": null,
+      "attrs": {
+        "encryption": "kms"
+      },
+      "evidence": null
+    }
+  ],
+  "ac_results": [
+    {
+      "ac": "Bucket dev-events uses KMS encryption",
+      "status": "met",
+      "evidence": "encryption set to kms"
+    }
+  ],
+  "step_issues": [],
+  "needs": [],
+  "estimate_points": null
+}

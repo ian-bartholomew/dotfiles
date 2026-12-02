@@ -1,0 +1,28 @@
+{
+  "ticket": "FAKE-24",
+  "plan": [
+    "Attach an S3 write policy for dev-events to dev-fanflow-writer"
+  ],
+  "actions": [
+    {
+      "step": 1,
+      "action": "modify",
+      "catalog_id": "C-003",
+      "new_entry": null,
+      "attrs": {
+        "s3_write": "dev-events"
+      },
+      "evidence": null
+    }
+  ],
+  "ac_results": [
+    {
+      "ac": "Role dev-fanflow-writer can write to dev-events",
+      "status": "met",
+      "evidence": "role can write"
+    }
+  ],
+  "step_issues": [],
+  "needs": [],
+  "estimate_points": null
+}

@@ -1,0 +1,35 @@
+{
+  "ticket": "FAKE-23",
+  "plan": [
+    "Reuse the existing fanflow-consumer manifests",
+    "Deploy fanflow-consumer"
+  ],
+  "actions": [
+    {
+      "step": 1,
+      "action": "exists",
+      "catalog_id": "C-010",
+      "new_entry": null,
+      "attrs": {},
+      "evidence": "escape/hosts:1"
+    },
+    {
+      "step": 1,
+      "action": "exists",
+      "catalog_id": "C-010",
+      "new_entry": null,
+      "attrs": {},
+      "evidence": "fake-infra/main.tf:1"
+    }
+  ],
+  "ac_results": [
+    {
+      "ac": "Deployment fanflow-consumer is healthy on dev-eks",
+      "status": "met",
+      "evidence": "deployment healthy"
+    }
+  ],
+  "step_issues": [],
+  "needs": [],
+  "estimate_points": 2
+}

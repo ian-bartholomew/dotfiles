@@ -1,0 +1,401 @@
+{
+  "root": "FAKE-1",
+  "fetched_at": "2026-11-30T15:00:00Z",
+  "method": "parent",
+  "field_ids": {
+    "points": "customfield_10016",
+    "rank": "customfield_10019"
+  },
+  "issues": {
+    "FAKE-1": {
+      "key": "FAKE-1",
+      "summary": "Fanflow event pipeline",
+      "description": "Land fanflow events in dev and expose them to downstream services.",
+      "issuetype": "Feature",
+      "status": "In Progress",
+      "status_category": "indeterminate",
+      "resolution": null,
+      "parent": null,
+      "subtasks": [],
+      "blocks": [],
+      "blocked_by": [],
+      "points": null,
+      "rank": "0|a00",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-2": {
+      "key": "FAKE-2",
+      "summary": "Deploy fanflow API to dev-eks",
+      "description": "Deploy the fanflow API into namespace fanflow on cluster dev-eks. The API reads its upstream URL from SSM parameter /fanflow/dev/endpoint.\n\n## Acceptance Criteria\n- API pods run in namespace fanflow on dev-eks\n- API reads its upstream URL from SSM parameter /fanflow/dev/endpoint\n",
+      "issuetype": "Story",
+      "status": "To Do",
+      "status_category": "new",
+      "resolution": null,
+      "parent": "FAKE-1",
+      "subtasks": [],
+      "blocks": [],
+      "blocked_by": [],
+      "points": 3,
+      "rank": "0|a10",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-10": {
+      "key": "FAKE-10",
+      "summary": "Fanflow storage and ingest",
+      "description": "Buckets, roles and topics that the ingest path writes to.",
+      "issuetype": "Epic",
+      "status": "In Progress",
+      "status_category": "indeterminate",
+      "resolution": null,
+      "parent": "FAKE-1",
+      "subtasks": [],
+      "blocks": [
+        "FAKE-20"
+      ],
+      "blocked_by": [],
+      "points": null,
+      "rank": "0|a20",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-11": {
+      "key": "FAKE-11",
+      "summary": "Create dev-events bucket",
+      "description": "Create S3 bucket dev-events for processed events. The ingest client authenticates with the API key in secret dev/fanflow/api-key from OUT-5.\n\n## Acceptance Criteria\n- Bucket dev-events exists in dev\n- Ingest client reads secret dev/fanflow/api-key\n",
+      "issuetype": "Story",
+      "status": "In Progress",
+      "status_category": "indeterminate",
+      "resolution": null,
+      "parent": "FAKE-10",
+      "subtasks": [],
+      "blocks": [
+        "FAKE-15",
+        "FAKE-16"
+      ],
+      "blocked_by": [
+        "OUT-5"
+      ],
+      "points": 3,
+      "rank": "0|a30",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-12": {
+      "key": "FAKE-12",
+      "summary": "Write raw events to landing bucket",
+      "description": "Ingest writes raw events to bucket ${env}-fanflow-raw and calls the partner API with the key in secret dev/fanflow/api-key.\n\n## Acceptance Criteria\n- Raw events land in ${env}-fanflow-raw\n- Partner API calls use secret dev/fanflow/api-key\n",
+      "issuetype": "Story",
+      "status": "To Do",
+      "status_category": "new",
+      "resolution": null,
+      "parent": "FAKE-10",
+      "subtasks": [],
+      "blocks": [],
+      "blocked_by": [],
+      "points": 2,
+      "rank": "0|a40",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-13": {
+      "key": "FAKE-13",
+      "summary": "Create raw landing bucket and writer role",
+      "description": "Create S3 bucket ${env}-fanflow-raw and IAM role dev-fanflow-writer for the ingest job.\n\n## Acceptance Criteria\n- Bucket ${env}-fanflow-raw exists\n- Role dev-fanflow-writer exists\n",
+      "issuetype": "Story",
+      "status": "To Do",
+      "status_category": "new",
+      "resolution": null,
+      "parent": "FAKE-10",
+      "subtasks": [],
+      "blocks": [],
+      "blocked_by": [],
+      "points": 5,
+      "rank": "0|z00",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-14": {
+      "key": "FAKE-14",
+      "summary": "Create dev-core VPC",
+      "description": "Create VPC dev-core for the fanflow workloads.\n\n## Acceptance Criteria\n- VPC dev-core exists with private subnets\n",
+      "issuetype": "Story",
+      "status": "To Do",
+      "status_category": "new",
+      "resolution": null,
+      "parent": "FAKE-10",
+      "subtasks": [],
+      "blocks": [],
+      "blocked_by": [],
+      "points": 2,
+      "rank": "0|a60",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-15": {
+      "key": "FAKE-15",
+      "summary": "Encrypt dev-events with KMS",
+      "description": "Turn on KMS encryption for bucket dev-events.\n\n## Acceptance Criteria\n- Bucket dev-events uses KMS encryption\n",
+      "issuetype": "Story",
+      "status": "To Do",
+      "status_category": "new",
+      "resolution": null,
+      "parent": "FAKE-10",
+      "subtasks": [],
+      "blocks": [],
+      "blocked_by": [
+        "FAKE-11"
+      ],
+      "points": 2,
+      "rank": "0|a70",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-16": {
+      "key": "FAKE-16",
+      "summary": "Compliance export from dev-events",
+      "description": "Export processed events from bucket dev-events for compliance. Compliance requires the bucket to be KMS encrypted.\n\n## Acceptance Criteria\n- Export job reads dev-events\n- Export only runs against a KMS-encrypted bucket\n",
+      "issuetype": "Story",
+      "status": "To Do",
+      "status_category": "new",
+      "resolution": null,
+      "parent": "FAKE-10",
+      "subtasks": [],
+      "blocks": [],
+      "blocked_by": [
+        "FAKE-11"
+      ],
+      "points": 3,
+      "rank": "0|a80",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-17": {
+      "key": "FAKE-17",
+      "summary": "Create fanflow-events topic",
+      "description": "Create Kafka topic fanflow-events on dev-msk.\n\n## Acceptance Criteria\n- Topic fanflow-events exists on dev-msk with 6 partitions\n",
+      "issuetype": "Story",
+      "status": "Done",
+      "status_category": "done",
+      "resolution": "Done",
+      "parent": "FAKE-10",
+      "subtasks": [],
+      "blocks": [],
+      "blocked_by": [],
+      "points": 3,
+      "rank": "0|a90",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-18": {
+      "key": "FAKE-18",
+      "summary": "Publish ingest events to Kafka",
+      "description": "Publish each ingested event to topic fanflow-events on dev-msk.\n\n## Acceptance Criteria\n- Ingest publishes to fanflow-events\n",
+      "issuetype": "Story",
+      "status": "To Do",
+      "status_category": "new",
+      "resolution": null,
+      "parent": "FAKE-10",
+      "subtasks": [],
+      "blocks": [],
+      "blocked_by": [],
+      "points": 1,
+      "rank": "0|b00",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-20": {
+      "key": "FAKE-20",
+      "summary": "Fanflow processing",
+      "description": "Services that process events after ingest.",
+      "issuetype": "Epic",
+      "status": "To Do",
+      "status_category": "new",
+      "resolution": null,
+      "parent": "FAKE-1",
+      "subtasks": [],
+      "blocks": [],
+      "blocked_by": [
+        "FAKE-10"
+      ],
+      "points": null,
+      "rank": "0|b10",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-21": {
+      "key": "FAKE-21",
+      "summary": "Deploy fanflow-api processor",
+      "description": "Deploy k8s deployment fanflow-api on dev-eks.\n\n## Acceptance Criteria\n- Deployment fanflow-api is healthy on dev-eks\n",
+      "issuetype": "Story",
+      "status": "To Do",
+      "status_category": "new",
+      "resolution": null,
+      "parent": "FAKE-20",
+      "subtasks": [],
+      "blocks": [
+        "FAKE-22"
+      ],
+      "blocked_by": [
+        "FAKE-22"
+      ],
+      "points": 3,
+      "rank": "0|b20",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-22": {
+      "key": "FAKE-22",
+      "summary": "Monitor fanflow-api errors",
+      "description": "Add Datadog monitor fanflow-api-errors for the fanflow-api deployment.\n\n## Acceptance Criteria\n- Monitor fanflow-api-errors alerts on error rate above 1%\n",
+      "issuetype": "Story",
+      "status": "To Do",
+      "status_category": "new",
+      "resolution": null,
+      "parent": "FAKE-20",
+      "subtasks": [],
+      "blocks": [
+        "FAKE-21"
+      ],
+      "blocked_by": [
+        "FAKE-21"
+      ],
+      "points": 3,
+      "rank": "0|b30",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-23": {
+      "key": "FAKE-23",
+      "summary": "Deploy fanflow-consumer",
+      "description": "Deploy k8s deployment fanflow-consumer on dev-eks, reusing the existing manifests.\n\n## Acceptance Criteria\n- Deployment fanflow-consumer is healthy on dev-eks\n",
+      "issuetype": "Story",
+      "status": "To Do",
+      "status_category": "new",
+      "resolution": null,
+      "parent": "FAKE-20",
+      "subtasks": [],
+      "blocks": [],
+      "blocked_by": [],
+      "points": null,
+      "rank": "0|b40",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-24": {
+      "key": "FAKE-24",
+      "summary": "Grant writer role S3 access",
+      "description": "Give role dev-fanflow-writer write access to bucket dev-events.\n\n## Acceptance Criteria\n- Role dev-fanflow-writer can write to dev-events\n",
+      "issuetype": "Task",
+      "status": "To Do",
+      "status_category": "new",
+      "resolution": null,
+      "parent": "FAKE-20",
+      "subtasks": [],
+      "blocks": [
+        "FAKE-26"
+      ],
+      "blocked_by": [],
+      "points": 2,
+      "rank": "0|b50",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-25": {
+      "key": "FAKE-25",
+      "summary": "Grant writer role KMS decrypt",
+      "description": "Give role dev-fanflow-writer kms:Decrypt on the events key.",
+      "issuetype": "Story",
+      "status": "To Do",
+      "status_category": "new",
+      "resolution": null,
+      "parent": "FAKE-20",
+      "subtasks": [],
+      "blocks": [
+        "FAKE-26"
+      ],
+      "blocked_by": [],
+      "points": 1,
+      "rank": "0|b60",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-26": {
+      "key": "FAKE-26",
+      "summary": "Run the writer job",
+      "description": "Run the batch writer job as role dev-fanflow-writer.\n\n## Acceptance Criteria\n- Writer job assumes dev-fanflow-writer and completes\n",
+      "issuetype": "Story",
+      "status": "To Do",
+      "status_category": "new",
+      "resolution": null,
+      "parent": "FAKE-20",
+      "subtasks": [],
+      "blocks": [],
+      "blocked_by": [
+        "FAKE-24",
+        "FAKE-25",
+        "FAKE-27"
+      ],
+      "points": 3,
+      "rank": "0|b70",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-27": {
+      "key": "FAKE-27",
+      "summary": "Legacy writer credentials",
+      "description": "Provision static credentials for the legacy writer.\n\n## Acceptance Criteria\n- Legacy writer has static credentials\n",
+      "issuetype": "Story",
+      "status": "Won't Do",
+      "status_category": "done",
+      "resolution": "Won't Do",
+      "parent": "FAKE-20",
+      "subtasks": [],
+      "blocks": [
+        "FAKE-26"
+      ],
+      "blocked_by": [],
+      "points": 2,
+      "rank": "0|b80",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "FAKE-30": {
+      "key": "FAKE-30",
+      "summary": "Fanflow rollout",
+      "description": "Rollout and cutover for fanflow.",
+      "issuetype": "Epic",
+      "status": "To Do",
+      "status_category": "new",
+      "resolution": null,
+      "parent": "FAKE-1",
+      "subtasks": [],
+      "blocks": [],
+      "blocked_by": [],
+      "points": null,
+      "rank": "0|b90",
+      "in_tree": true,
+      "fetch_error": null
+    },
+    "OUT-5": {
+      "key": "OUT-5",
+      "summary": "Provision fanflow partner API key",
+      "description": "Create secret dev/fanflow/api-key holding the partner API key.",
+      "issuetype": "Story",
+      "status": "In Progress",
+      "status_category": "indeterminate",
+      "resolution": null,
+      "parent": null,
+      "subtasks": [],
+      "blocks": [
+        "FAKE-11"
+      ],
+      "blocked_by": [],
+      "points": 2,
+      "rank": "0|y00",
+      "in_tree": false,
+      "fetch_error": null
+    }
+  }
+}

@@ -57,3 +57,5 @@ alias k='kubectl'
 alias cdr='cd "$(git rev-parse --show-toplevel)"'
 
 alias c='claude'
+
+alias tabletop="$HOME/.dotfiles/tools/ticket-tabletop/bin/tabletop"

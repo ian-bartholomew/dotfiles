@@ -1,0 +1,40 @@
+{
+  "ticket": "FAKE-13",
+  "plan": [
+    "Create the raw landing bucket",
+    "Create the writer role"
+  ],
+  "actions": [
+    {
+      "step": 1,
+      "action": "create",
+      "catalog_id": "C-004",
+      "new_entry": null,
+      "attrs": {},
+      "evidence": null
+    },
+    {
+      "step": 2,
+      "action": "create",
+      "catalog_id": "C-003",
+      "new_entry": null,
+      "attrs": {},
+      "evidence": null
+    }
+  ],
+  "ac_results": [
+    {
+      "ac": "Bucket ${env}-fanflow-raw exists",
+      "status": "met",
+      "evidence": "bucket created"
+    },
+    {
+      "ac": "Role dev-fanflow-writer exists",
+      "status": "met",
+      "evidence": "role created"
+    }
+  ],
+  "step_issues": [],
+  "needs": [],
+  "estimate_points": null
+}
