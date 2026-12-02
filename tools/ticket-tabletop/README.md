@@ -10,6 +10,17 @@ Launch it with:
 
 The launcher pins the AWS config and credentials file paths from your shell (`AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`) into `.control/accounts.json`, and the session can't change them. `aws_readonly.py` passes only those pinned paths to the `aws` CLI.
 
+## Usage
+
+The zsh alias `tabletop` points at `bin/tabletop`. A run starts with `tabletop FESFEAT-1418`, or `tabletop FESFEAT-1418 --project project-pitbull --accounts dev=<profile>`. The launcher starts the session with `/ticket-tabletop:ticket-tabletop <KEY> --dir <dir> [--project <name>] [--snapshot <file>]`, and `skills/ticket-tabletop/SKILL.md` drives it: snapshot, graph, catalog (twice per Epic), baseline, external outputs, cost check, one engineer per ticket in topological order, reconcile, engineer count, draft fixes, report. The report is `<dir>/report.md`. With `--project`, the session also appends a dated entry with the report path and headline counts to `~/Documents/Work/projects/<name>/log.md`. After the session exits, the launcher prints `audit: PASS` or a FAIL with the reason.
+
+To rehearse without Jira, pass the fixture snapshot: `tabletop FAKE-1 --snapshot S/scripts/tests/fixtures/feature/snapshot.json`.
+
+Cost estimate, printed before the default pass: SETUP_TOKENS = 60000 plus TOKENS_PER_ENGINEER = 30000 per simulated unit. Above 40 units the session asks before simulating. These are initial guesses, and the same constants are in `SKILL.md`.
+
+- Cost calibration: PENDING (controller live run)
+- Baseline (no skill) vs skill comparison on the fixture snapshot: PENDING (controller live run)
+
 ## M0 verification
 
 M0 is a manual gate. Launch once with a throwaway key and the empty snapshot (`bin/tabletop FAKE-1 --snapshot S/scripts/tests/fixtures/m0-snapshot.json`), run each item, and fill in the table. Any failure stops the build: write what failed and the fallback, then bring it back for a decision.

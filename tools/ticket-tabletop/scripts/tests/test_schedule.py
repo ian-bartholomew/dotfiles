@@ -119,6 +119,15 @@ class ScheduleTests(TabletopTestCase):
         self.assertEqual(out["added_links"], [["A", "B"], ["A", "C"]])
         self.assertEqual(out["rows"][0]["makespan"], 6)
 
+    def test_proposed_skips_dismissed(self):
+        finding = {"rule": "missing-dependency", "matched_by": "script", "tickets": ["B", "A"],
+                   "affected": [], "fingerprint": "m|x|A"}
+        g = graph({"A": 2, "B": 2})
+        kept = schedule(g, {"findings": [finding]}, with_proposed=True)
+        dropped = schedule(g, {"findings": [finding]}, with_proposed=True, dismissed={"m|x|A"})
+        self.assertEqual((kept["added_links"], dropped["added_links"]), ([["A", "B"]], []))
+        self.assertNotEqual(kept, dropped)
+
     def test_zero_nodes(self):
         out = schedule(EMPTY_G, {})
         self.assertEqual((out["recommended"], out["rows"]), (0, []))
@@ -165,3 +174,19 @@ class ScheduleFixtureTests(TabletopTestCase):
         self.assertLessEqual(len(json.loads((self.dir / "schedule-proposed.json").read_text())["rows"]), 3)
         self.assertEqual(proposed.stderr, b"")
 
+    def test_cli_honors_dismissed_file(self):
+        finalize(self.dir)
+        cmd = [sys.executable, str(SCRIPT), str(self.dir), "--with-proposed-links"]
+        out = self.dir / "schedule-proposed.json"
+        subprocess.run(cmd, check=True, capture_output=True)
+        before = json.loads(out.read_text())
+        self.assertIn(["FAKE-13", "FAKE-12"], before["added_links"])
+        state = read_json(self.dir / "state.json")
+        fps = [f["fingerprint"] for f in state["findings"] if f["rule"] == "missing-dependency"
+               and f["matched_by"] == "script" and f["tickets"][:2] == ["FAKE-12", "FAKE-13"]]
+        self.assertTrue(fps)
+        (self.dir.parent / "FAKE-1-dismissed.yml").write_text("".join(f"- {fp}\n" for fp in fps))
+        subprocess.run(cmd, check=True, capture_output=True)
+        after = json.loads(out.read_text())
+        self.assertNotIn(["FAKE-13", "FAKE-12"], after["added_links"])
+        self.assertNotEqual(before, after)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import html.parser
 import json
 import os
 import re
@@ -64,6 +65,34 @@ def default_bases() -> list:
     bases = [root / "tabletops"]
     bases.extend(sorted(p for p in (root / "projects").glob("*/tabletops")))
     return bases
+
+
+def base_for(dir: Path) -> Path:
+    for b in default_bases():
+        real = Path(os.path.realpath(b))
+        if real in Path(dir).parents:
+            return real
+    return Path(dir).parent
+
+
+def dismissed_path(base: Path, root: str) -> Path:
+    return Path(base) / f"{root}-dismissed.yml"
+
+
+def load_dismissed(path: Path) -> set:
+    path = Path(path)
+    if not path.exists():
+        return set()
+    out = set()
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line.startswith("- "):
+            fp = line[2:].strip()
+            if len(fp) > 1 and fp[0] == fp[-1] and fp[0] in "'\"":
+                fp = fp[1:-1]
+            if fp:
+                out.add(fp)
+    return out
 
 
 def resolve_dir(path: str, bases: list | None = None) -> Path:
@@ -279,6 +308,80 @@ def extract_ac(description: str | None) -> list | None:
         if m:
             items.append(m.group(1).strip())
     return items
+
+
+HTML_TAGS = ("p|br|h[1-6]|ul|ol|li|pre|code|strong|em|b|i|u|s|del|a|span|div|table|thead|tbody|tr|td|th|"
+             "blockquote|hr|img|sub|sup")
+_HTML_TAG = re.compile(rf"</?(?:{HTML_TAGS})(?:\s[^<>]*)?/?>", re.IGNORECASE)
+
+
+def looks_like_html(text) -> bool:
+    return isinstance(text, str) and bool(_HTML_TAG.search(text))
+
+
+class _TextParser(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.lines: list = []
+        self.prefix = ""
+        self.buf = ""
+        self.depth = 0
+        self.pre = 0
+
+    def flush(self) -> None:
+        text = self.buf.strip() if not self.pre else self.buf
+        if text:
+            self.lines.append(self.prefix + text)
+        self.prefix, self.buf = "", ""
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("ul", "ol"):
+            self.flush()
+            self.depth += 1
+        elif tag == "li":
+            self.flush()
+            self.prefix = "  " * max(self.depth - 1, 0) + "- "
+        elif len(tag) == 2 and tag[0] == "h" and tag[1] in "123456":
+            self.flush()
+            self.prefix = "#" * int(tag[1]) + " "
+        elif tag == "p":
+            if self.buf.strip():
+                self.flush()
+        elif tag == "br":
+            self.flush()
+        elif tag == "pre":
+            self.flush()
+            self.pre += 1
+
+    def handle_endtag(self, tag):
+        if tag in ("ul", "ol"):
+            self.flush()
+            self.depth = max(self.depth - 1, 0)
+        elif tag in ("li", "p", "h1", "h2", "h3", "h4", "h5", "h6"):
+            self.flush()
+        elif tag == "pre":
+            self.flush()
+            self.pre = max(self.pre - 1, 0)
+
+    def handle_data(self, data):
+        if self.pre:
+            *done, rest = data.split("\n")
+            for part in done:
+                self.buf += part
+                self.lines.append(self.prefix + self.buf)
+                self.prefix, self.buf = "", ""
+            self.buf += rest
+            return
+        text = re.sub(r"\s+", " ", data)
+        self.buf += text.lstrip() if not self.buf else text
+
+
+def html_to_text(s: str) -> str:
+    parser = _TextParser()
+    parser.feed(s)
+    parser.close()
+    parser.flush()
+    return "\n".join(parser.lines)
 
 
 def classify_status(issue: dict) -> str:

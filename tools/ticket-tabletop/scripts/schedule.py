@@ -4,7 +4,8 @@ import heapq
 import sys
 from pathlib import Path
 
-from tabletop_lib import TabletopError, atomic_write_json, cli_main, load_state, read_json, resolve_dir
+from tabletop_lib import (TabletopError, atomic_write_json, base_for, cli_main, dismissed_path, load_dismissed, load_state,
+                          read_json, resolve_dir)
 
 USAGE = "usage: schedule.py <dir> [--max N] [--with-proposed-links]"
 THRESHOLD = 0.9
@@ -41,11 +42,13 @@ def _reaches(succ: dict, start: str, goal: str) -> bool:
     return False
 
 
-def _proposed(graph: dict, state: dict, edges: set) -> tuple:
+def _proposed(graph: dict, state: dict, edges: set, dismissed: set) -> tuple:
     nodes = set(graph["nodes"])
     wanted = set()
     for f in state.get("findings") or []:
         if f.get("rule") != "missing-dependency" or f.get("matched_by") != "script":
+            continue
+        if f.get("fingerprint") in dismissed:
             continue
         needer, producer = f["tickets"][:2]
         for x in [needer] + list(f.get("affected") or []):
@@ -142,12 +145,13 @@ def _collisions(intervals: dict, touches: dict, matches: dict) -> list:
     return out
 
 
-def schedule(graph: dict, state: dict, max_n: int = 8, with_proposed: bool = False) -> dict:
+def schedule(graph: dict, state: dict, max_n: int = 8, with_proposed: bool = False,
+             dismissed: set = frozenset()) -> dict:
     nodes = sorted(graph["nodes"])
     node_set = set(nodes)
     duration, estimated = _durations(graph, state)
     edges = {(a, b) for a, b in graph["edges"] if a in node_set and b in node_set}
-    added, skipped = _proposed(graph, state, edges) if with_proposed else ([], [])
+    added, skipped = _proposed(graph, state, edges, dismissed) if with_proposed else ([], [])
     succ: dict = {}
     pred: dict = {}
     for a, b in sorted(edges):
@@ -203,7 +207,8 @@ def main(argv: list) -> None:
     graph = read_json(dir / "graph.json")
     if graph is None:
         raise TabletopError(f"{dir}/graph.json is missing")
-    result = schedule(graph, load_state(dir), max_n, with_proposed)
+    dismissed = load_dismissed(dismissed_path(base_for(dir), graph.get("root") or ""))
+    result = schedule(graph, load_state(dir), max_n, with_proposed, dismissed)
     name = "schedule-proposed.json" if with_proposed else "schedule-current.json"
     atomic_write_json(Path(dir) / name, result)
     print(f"{len(result['rows'])} rows, recommended {result['recommended']}; {dir / name}")

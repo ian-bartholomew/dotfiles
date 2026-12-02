@@ -6,7 +6,8 @@ import re
 import string
 from pathlib import Path
 
-from tabletop_lib import TabletopError, cli_main, commit_state, default_bases, load_state, read_json, resolve_dir
+from tabletop_lib import (TabletopError, base_for, cli_main, commit_state, dismissed_path, load_dismissed, load_state,
+                          read_json, resolve_dir)
 from verify_audit import PLACEHOLDER
 
 SKILL = Path(__file__).resolve().parent.parent
@@ -139,8 +140,9 @@ class _Run:
         self.catalog = (read_json(self.dir / "catalog.json") or {}).get("entries") or {}
         self.new_entries = self.state.get("new_entries") or {}
         self.matches = {m["entry"]: m["catalog_id"] for m in (self.state.get("llm") or {}).get("matches") or []}
-        self.dismissed_name = f"{self.root}-dismissed.yml"
-        self.dismissed_fps = self._dismissed(Path(base) / self.dismissed_name)
+        path = dismissed_path(base, self.root)
+        self.dismissed_name = path.name
+        self.dismissed_fps = load_dismissed(path)
         findings = sorted(self.state.get("findings") or [], key=lambda f: f["id"])
         self.open = [f for f in findings if f["fingerprint"] not in self.dismissed_fps]
         self.dismissed = [f for f in findings if f["fingerprint"] in self.dismissed_fps]
@@ -152,21 +154,6 @@ class _Run:
         if data is None:
             raise TabletopError(f"{self.dir}/{name} is missing")
         return data
-
-    @staticmethod
-    def _dismissed(path: Path) -> set:
-        if not path.exists():
-            return set()
-        out = set()
-        for line in path.read_text().splitlines():
-            line = line.strip()
-            if line.startswith("- "):
-                fp = line[2:].strip()
-                if len(fp) > 1 and fp[0] == fp[-1] and fp[0] in "'\"":
-                    fp = fp[1:-1]
-                if fp:
-                    out.add(fp)
-        return out
 
     def of(self, categories) -> list:
         return [f for f in self.open if f["category"] in categories]
@@ -627,14 +614,6 @@ def render(dir: Path, base: Path) -> str:
     return _build(dir, base)[0]
 
 
-def _base_for(dir: Path) -> Path:
-    for b in default_bases():
-        real = Path(os.path.realpath(b))
-        if real in dir.parents:
-            return real
-    return dir.parent
-
-
 def main(argv: list) -> None:
     if not (len(argv) == 1 or (len(argv) == 2 and argv[1] == "--mark-complete")):
         raise TabletopError(USAGE)
@@ -648,7 +627,7 @@ def main(argv: list) -> None:
         commit_state(dir, state)
         print(f"marked complete: {dir / 'state.json'}")
         return
-    text, rows = _build(dir, _base_for(dir))
+    text, rows = _build(dir, base_for(dir))
     merged = dir / MERGED
     if len(rows) > AUDIT_LIMIT:
         tmp = merged.with_name(MERGED + ".tmp")

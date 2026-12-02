@@ -37,6 +37,15 @@ class IngestTests(TabletopTestCase):
         self.assertEqual(lines[0]["actor"], "orchestrator")
         self.assertEqual(lines[0]["note"], f"snapshot {dest}")
 
+    def test_snapshot_html_description_normalized(self):
+        snap = json.loads((FEATURE / "snapshot.json").read_text())
+        snap["issues"]["FAKE-2"]["description"] = "<p>x</p><h3>AC</h3><ul><li><p>a &amp; <code>b</code></p></li></ul>"
+        plain = snap["issues"]["FAKE-11"]["description"]
+        dest = ingest(self.dir, "snapshot", self.put("s.json", snap))
+        issues = json.loads(dest.read_text())["issues"]
+        self.assertEqual(issues["FAKE-2"]["description"], "x\n### AC\n- a & b")
+        self.assertEqual(issues["FAKE-11"]["description"], plain)
+
     def test_snapshot_dangling_link_rejected(self):
         snap = json.loads((FEATURE / "snapshot.json").read_text())
         snap["issues"]["FAKE-2"]["blocks"] = ["NOPE-1"]

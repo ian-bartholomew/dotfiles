@@ -5,8 +5,8 @@ import re
 import sys
 from pathlib import Path
 
-from tabletop_lib import (Ledger, TabletopError, atomic_write_json, cli_main, commit_state, load_kinds, load_state,
-                          normalize_key, read_json, resolve_dir)
+from tabletop_lib import (Ledger, TabletopError, atomic_write_json, cli_main, commit_state, html_to_text, load_kinds,
+                          load_state, looks_like_html, normalize_key, read_json, resolve_dir)
 
 SKILL = Path(__file__).resolve().parent.parent
 KEY_RE = re.compile(r"^[A-Z][A-Z0-9]+-[0-9]+$")
@@ -307,6 +307,14 @@ def _normalize_catalog(data: dict) -> dict:
     return out
 
 
+def _normalize_snapshot(data: dict) -> dict:
+    out = dict(data, issues={})
+    for key, issue in data["issues"].items():
+        desc = issue.get("description")
+        out["issues"][key] = dict(issue, description=html_to_text(desc)) if looks_like_html(desc) else issue
+    return out
+
+
 def ingest(dir: Path, kind: str, src: Path) -> Path:
     dir = Path(dir)
     if kind not in VALIDATORS:
@@ -333,7 +341,8 @@ def ingest(dir: Path, kind: str, src: Path) -> Path:
         commit_state(dir, state)
     else:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_json(dest, _normalize_catalog(data) if kind == "catalog-run" else data)
+        normalize = {"catalog-run": _normalize_catalog, "snapshot": _normalize_snapshot}.get(kind)
+        atomic_write_json(dest, normalize(data) if normalize else data)
     Ledger(dir / "setup-ledger.jsonl", "setup").append(actor="orchestrator", action="ingest", note=f"{kind} {dest}")
     return dest
 

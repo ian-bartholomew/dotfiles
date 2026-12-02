@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import unittest
+from pathlib import Path
 
 from helpers import FIXTURES, SKILL
 from tabletop_lib import (
@@ -11,8 +13,11 @@ from tabletop_lib import (
     expand_template,
     extract_ac,
     fingerprint,
+    html_to_text,
+    load_dismissed,
     load_kinds,
     load_severity,
+    looks_like_html,
     make_finding,
     normalize_key,
     read_json,
@@ -69,6 +74,37 @@ class TestAc(unittest.TestCase):
     def test_extract_ac_none(self):
         self.assertIsNone(extract_ac("no headings here"))
         self.assertIsNone(extract_ac(None))
+
+
+class TestHtml(unittest.TestCase):
+    JIRA = ("<p>x</p><h3>AC</h3><ul><li><p>a <code>b</code></p><ul><li><p>c</p></li></ul></li>"
+            "<li><p>d</p></li></ul>")
+
+    def test_jira_html_ac(self):
+        text = html_to_text(self.JIRA)
+        self.assertEqual(text, "x\n### AC\n- a b\n  - c\n- d")
+        self.assertEqual(extract_ac(text), ["a b", "c", "d"])
+        self.assertEqual(extract_ac(text), extract_ac("x\n### AC\n- a b\n  - c\n- d"))
+
+    def test_headings_breaks_pre_and_entities(self):
+        out = html_to_text("<h1>T</h1><p>Tom &amp; Jerry &lt;3&gt; &#39;q&#39;</p><p>one<br>two</p>"
+                           "<pre><code>a  b\n  c</code></pre><ol><li>n</li></ol><span>s</span>")
+        self.assertEqual(out, "# T\nTom & Jerry <3> 'q'\none\ntwo\na  b\n  c\n- n\ns")
+
+    def test_markdown_is_not_html(self):
+        md = "Use <dir> here.\n\n## AC\n- a < b\n- c"
+        self.assertFalse(looks_like_html(md))
+        self.assertTrue(looks_like_html("<p>x</p>"))
+        self.assertTrue(looks_like_html("text<br/>more"))
+
+
+class TestDismissed(unittest.TestCase):
+    def test_load_dismissed(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "FAKE-1-dismissed.yml"
+            self.assertEqual(load_dismissed(path), set())
+            path.write_text("# note\n- a|b|-\n  - 'c|d|E-1'\nnot a list line\n- \n")
+            self.assertEqual(load_dismissed(path), {"a|b|-", "c|d|E-1"})
 
 
 class TestStatus(unittest.TestCase):
