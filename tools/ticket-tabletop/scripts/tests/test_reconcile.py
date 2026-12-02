@@ -223,6 +223,30 @@ class ReconcileTests(TabletopTestCase):
                 if result == "unmapped":
                     self.assertIn("AWS wasn't checked (unmapped), so it may already exist", hits[0]["detail"])
 
+    def test_unlooked_up_aws_kind_is_couldnt_verify(self):
+        cases = (("C-098", "security-group", "dev-fanflow-sg", None, "couldnt-verify"),
+                 ("C-099", "s3-bucket", "dev-fanflow-extra", "not-found", "missing-ticket"))
+        catalog = read_json(self.dir / "catalog.json")
+        baseline = read_json(self.dir / "baseline.json")
+        state = load_state(self.dir)
+        for cid, kind, name, result, _ in cases:
+            catalog["entries"][cid] = {"kind": kind, "key": f"dev/us-east-1/-/{kind}/{name}", "description": "test",
+                                       "mentioned_by": ["FAKE-2"], "origin": "catalog-pass", "seen_in_runs": [1, 2]}
+            if result:
+                baseline["entries"][cid] = {"result": result, "account": "dev"}
+            state["needs"]["FAKE-2"].append({"catalog_id": cid, "required_attrs": {}, "reason": "test need",
+                                             "implicit": False})
+        atomic_write_json(self.dir / "catalog.json", catalog)
+        atomic_write_json(self.dir / "baseline.json", baseline)
+        atomic_write_json(self.dir / "state.json", state)
+        findings = finalize(self.dir)
+        for cid, kind, name, _, category in cases:
+            key = f"dev/us-east-1/-/{kind}/{name}"
+            hits = [f for f in findings if f["fingerprint"].split("|")[1] == key]
+            self.assertEqual([(f["category"], f["tickets"]) for f in hits], [(category, ["FAKE-2"])], kind)
+        [sg] = [f for f in findings if "security-group" in f["fingerprint"]]
+        self.assertIn("and this kind isn't looked up in AWS, so it may already exist", sg["detail"])
+
     def test_rollup(self):
         dir = self.fresh("FAKE-1-rollup", overrides={"FAKE-18": self.with_need("FAKE-18", {"catalog_id": "C-007"})})
         [f] = [f for f in finalize(dir) if f["fingerprint"] == f"missing-ticket|{SSM_KEY}|-"]

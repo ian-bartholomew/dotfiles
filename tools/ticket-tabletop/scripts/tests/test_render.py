@@ -283,7 +283,6 @@ class RenderFixtureTests(TabletopTestCase):
         r = subprocess.run(cmd + ["--bogus"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
 
-
     def test_findings_index(self):
         state = load_state(self.dir)
         state["findings"][0]["detail"] = "line one\n\tline two " + "x" * 300
