@@ -18,7 +18,7 @@ rds	DescribeDBInstances	describe-db-instances	db-instance-identifier
 secretsmanager	DescribeSecret	describe-secret	secret-id
 # Returns parameter metadata only, never parameter values.
 ssm	DescribeParameters	describe-parameters	parameter-filters
-# Returns DNS record sets, which are public-facing names and targets.
+# Returns DNS record sets, including private zone names and TXT records. Metadata, not secrets.
 route53	ListResourceRecordSets	list-resource-record-sets	hosted-zone-id
 # Returns cluster metadata only, no topic data or credentials.
 kafka	DescribeClusterV2	describe-cluster-v2	cluster-arn

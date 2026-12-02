@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import json
 import os
+import io
 import shlex
 import stat
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 
 from helpers import SKILL, TabletopTestCase  # noqa: F401
 
-from aws_readonly import call, classify, load_allowlist, parse_params
+import aws_readonly
+from aws_readonly import call, classify, load_allowlist, main as aws_main, parse_params
 from build_baseline import build
 from tabletop_lib import TabletopError, atomic_write_json
 
@@ -140,8 +144,96 @@ class CallTests(AwsTestCase):
         lines = self.ledger()
         self.assertEqual([x["action"] for x in lines], ["aws-call", "aws-rejected"])
         self.assertEqual(lines[0]["note"], "s3api HeadBucket dev us-east-1")
+        self.assertEqual(lines[1]["note"], "lambda GetFunction dev us-east-1")
         self.assertEqual(lines[0]["actor"], "aws_readonly")
-        self.assertNotIn("x", lines[0]["note"].split()[-3:])
+
+
+    def test_shorthand_file_read_rejected(self):
+        self.stub()
+        bad = [["--filters", "Name@=file:///etc/passwd,Values=x"], ["--filters=Name@=file:///etc/passwd,Values=x"],
+               ["--filters", "Name=a,Values=fileb://x"], ["--filters", "https://x"]]
+        for args in bad:
+            self.assertRaises(TabletopError, call, self.dir, "dev", "ec2", "DescribeVpcs", args, "us-east-1")
+        self.assertFalse(self.out.exists())
+
+    def test_arn_value_accepted(self):
+        self.stub()
+        arn = "arn:aws:kafka:us-east-1:123:cluster/a/b"
+        out = call(self.dir, "dev", "kafka", "DescribeClusterV2", ["--cluster-arn", arn], "us-east-1")
+        self.assertEqual(out["result"], "ok")
+        self.assertIn(arn, self.seen()["argv"])
+
+    def test_relative_path_entry_resolved_absolute(self):
+        self.stub()
+        os.environ["PATH"] = ":" + str(self.bin)
+        old = os.getcwd()
+        os.chdir(self.bin)
+        try:
+            call(self.dir, "dev", "s3api", "HeadBucket", ["--bucket", "x"], "us-east-1")
+        finally:
+            os.chdir(old)
+        child = self.seen()["env"]["PATH"]
+        self.assertEqual(child, f"/usr/bin:/bin:{os.path.realpath(self.bin)}")
+        self.assertNotIn("", child.split(":"))
+
+    def test_missing_cli_writes_ledger_line(self):
+        os.environ["PATH"] = str(self.bin)
+        self.assertRaises(TabletopError, call, self.dir, "dev", "s3api", "HeadBucket", ["--bucket", "x"], "us-east-1")
+        last = self.ledger()[-1]
+        self.assertEqual((last["action"], last["result"]), ("aws-rejected", "error"))
+
+    def test_malformed_allowlist_writes_ledger_line(self):
+        self.stub()
+        with mock.patch.object(aws_readonly, "SKILL", self.root):
+            (self.root / "aws-allowlist.txt").write_text("s3api\tHeadBucket\n")
+            self.assertRaises(TabletopError, call, self.dir, "dev", "s3api", "HeadBucket", ["--bucket", "x"], "us-east-1")
+        self.assertEqual(self.ledger()[-1]["result"], "error")
+        self.assertFalse(self.out.exists())
+
+    def test_timeout_through_call(self):
+        path = self.bin / "aws"
+        path.write_text("#!/bin/sh\nexec sleep 5\n")
+        path.chmod(0o755)
+        with mock.patch.object(aws_readonly, "TIMEOUT_SECONDS", 0.3):
+            out = call(self.dir, "dev", "s3api", "HeadBucket", ["--bucket", "x"], "us-east-1")
+        self.assertEqual(out, {"result": "error", "data": None})
+        self.assertEqual(self.ledger()[-1]["action"], "aws-call")
+
+    def test_cli_rejection_exits_2_with_empty_stdout(self):
+        import subprocess
+        import sys
+        self.stub()
+        proc = subprocess.run([sys.executable, str(SKILL / "scripts" / "aws_readonly.py"), str(self.dir),
+                               "--account", "dev", "--region", "us-east-1", "lambda", "GetFunction"],
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stdout, "")
+
+    def test_cli_main_prints_json(self):
+        self.stub()
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            aws_main([str(self.dir), "--account", "dev", "--region", "us-east-1", "s3api", "HeadBucket", "--bucket", "x"])
+        self.assertEqual(json.loads(buf.getvalue()), {"result": "ok", "data": {}})
+
+
+class AllowlistFileTests(TabletopTestCase):
+    def load(self, text):
+        (self.root / "aws-allowlist.txt").write_text(text)
+        return load_allowlist(self.root)
+
+    def test_duplicate_row(self):
+        self.assertRaises(TabletopError, self.load, "a\tB\tb\tp\na\tB\tb\tp\n")
+
+    def test_malformed_row(self):
+        self.assertRaises(TabletopError, self.load, "a\tB\tb\n")
+
+    def test_bad_param_name(self):
+        for params in ("P", "a,,b", "a b"):
+            self.assertRaises(TabletopError, self.load, f"a\tB\tb\t{params}\n")
+
+    def test_params_stripped(self):
+        self.assertEqual(self.load("a\tB\tb\tx, y\n")[("a", "B")].params, ["x", "y"])
 
 
 class PureTests(unittest.TestCase):
@@ -187,6 +279,45 @@ class BaselineTests(AwsTestCase):
         })
         self.assertEqual(self.seen()["argv"][:4], ["kms", "describe-key", "--key-id", "alias/dev-k"])
         self.assertEqual(len(self.ledger()), 2)
+
+    def write_catalog(self, entries):
+        atomic_write_json(self.dir / "catalog.json", {"entries": entries})
+
+    def test_injected_name_is_error_without_call(self):
+        self.stub()
+        self.write_catalog({"C-001": {"kind": "ssm-parameter", "key": "dev/us-east-1/-/ssm-parameter/x,Option@=file:///etc/passwd"}})
+        with redirect_stderr(io.StringIO()) as err:
+            out = build(self.dir)
+        self.assertEqual(out["entries"]["C-001"], {"result": "error", "account": "dev"})
+        self.assertFalse(self.out.exists())
+        self.assertIn("C-001", err.getvalue())
+
+    def test_malformed_entries_are_errors_and_loop_continues(self):
+        self.stub()
+        self.write_catalog({
+            "C-001": {"kind": "s3-bucket"},
+            "C-002": {"key": "dev/us-east-1/-/s3-bucket/a"},
+            "C-003": {"kind": "s3-bucket", "key": "bad-key"},
+            "C-004": {"kind": "s3-bucket", "key": "dev/us-east-1/-/s3-bucket/ok"},
+        })
+        with redirect_stderr(io.StringIO()):
+            out = build(self.dir)["entries"]
+        self.assertEqual([out[c]["result"] for c in ("C-001", "C-002", "C-003", "C-004")], ["error", "error", "error", "ok"])
+
+    def test_bad_lookup_column_names_kind(self):
+        self.write_catalog({})
+        (self.root / "kinds.txt").write_text("widget\taws\tcs\ts3api:HeadBucket\n")
+        with mock.patch("build_baseline.SKILL", self.root):
+            with self.assertRaises(TabletopError) as cm:
+                build(self.dir)
+        self.assertIn("widget", str(cm.exception))
+
+    def test_dash_region_falls_back(self):
+        self.stub()
+        self.write_catalog({"C-001": {"kind": "iam-role", "key": "dev/-/-/iam-role/r"}})
+        build(self.dir)
+        argv = self.seen()["argv"]
+        self.assertEqual(argv[argv.index("--region") + 1], "us-east-1")
 
 
 if __name__ == "__main__":

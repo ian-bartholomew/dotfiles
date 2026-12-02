@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -18,30 +19,43 @@ from tabletop_lib import (  # noqa: E402
 )
 
 FALLBACK_REGION = "us-east-1"
+NAME_RE = re.compile(r"^[A-Za-z0-9._/+:-]+$")
 
 
 def build(dir: Path) -> dict:
     kinds = load_kinds(SKILL)
+    for kind in kinds.values():
+        if kind.domain == "aws" and kind.lookup != "-" and len(kind.lookup.split(":", 3)) != 4:
+            raise TabletopError(f"kind {kind.name}: lookup must be service:Operation:param:template")
     catalog = (read_json(dir / "catalog.json", {}) or {}).get("entries", {})
     accounts = (read_json(dir / ".control" / "accounts.json", {}) or {}).get("accounts", {})
     entries: dict = {}
     for cid, item in sorted(catalog.items()):
-        kind = kinds.get(item.get("kind"))
+        kind_name = item.get("kind") if isinstance(item, dict) else None
+        key = item.get("key") if isinstance(item, dict) else None
+        if not kind_name or not key:
+            print(f"baseline: {cid} has no kind or key", file=sys.stderr)
+            entries[cid] = {"result": "error", "account": None}
+            continue
+        kind = kinds.get(kind_name)
         if kind is None or kind.domain != "aws" or kind.lookup == "-":
             continue
-        account = split_key(item["key"])[0]
-        if account not in accounts:
-            entries[cid] = {"result": "unmapped", "account": account}
-            continue
-        expanded = expand_template(item["key"])
-        if expanded is None:
-            entries[cid] = {"result": "untemplatable", "account": account}
-            continue
-        _, region, _, _, name = split_key(expanded)
-        if not REGION_RE.match(region):
-            region = FALLBACK_REGION
-        service, operation, param, template = kind.lookup.split(":", 3)
+        account = None
         try:
+            account = split_key(key)[0]
+            if account not in accounts:
+                entries[cid] = {"result": "unmapped", "account": account}
+                continue
+            expanded = expand_template(key)
+            if expanded is None:
+                entries[cid] = {"result": "untemplatable", "account": account}
+                continue
+            _, region, _, _, name = split_key(expanded)
+            if not NAME_RE.match(name):
+                raise TabletopError("resource name has unsupported characters")
+            if not REGION_RE.match(region):
+                region = FALLBACK_REGION
+            service, operation, param, template = kind.lookup.split(":", 3)
             out = call(dir, account, service, operation, [f"--{param}", template.replace("{name}", name)], region)
             result = out["result"]
         except TabletopError as e:

@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tabletop_lib import Ledger, TabletopError, cli_main, read_json, resolve_dir  # noqa: E402
 
 SKILL = Path(__file__).resolve().parents[1]
+PARAM_NAME_RE = re.compile(r"^[a-z0-9-]+$")
 REGION_RE = re.compile(r"^[a-z]{2}(-gov)?-[a-z]+-[0-9]$")
 TIMEOUT_SECONDS = 30
 
@@ -42,7 +43,13 @@ def load_allowlist(skill: Path) -> dict:
         if len(cols) != 4 or not all(c.strip() for c in cols[:3]):
             raise TabletopError(f"{path}:{n}: expected 4 tab-separated columns")
         service, operation, cli, params = (c.strip() for c in cols)
-        out[(service, operation)] = Entry(service, operation, cli, [p for p in params.split(",") if p])
+        names = [p.strip() for p in params.split(",")] if params else []
+        for name in names:
+            if not PARAM_NAME_RE.match(name):
+                raise TabletopError(f"{path}:{n}: bad parameter name {name!r}")
+        if (service, operation) in out:
+            raise TabletopError(f"{path}:{n}: duplicate row for {service} {operation}")
+        out[(service, operation)] = Entry(service, operation, cli, names)
     return out
 
 
@@ -68,8 +75,8 @@ def parse_params(args: list, allowed: list) -> dict:
             raise TabletopError(f"parameter --{name} given twice")
         if not value:
             raise TabletopError(f"parameter --{name} is empty")
-        if value.startswith(("file://", "fileb://")):
-            raise TabletopError(f"parameter --{name} may not read a file")
+        if value.startswith(("file://", "fileb://")) or "://" in value or "@=" in value:
+            raise TabletopError(f"parameter --{name} may not load a file or URL")
         if value.startswith("-"):
             raise TabletopError(f"parameter --{name} value may not start with '-'")
         out[name] = value
@@ -87,8 +94,8 @@ def classify(returncode: int, stderr: str, timed_out: bool) -> str:
     return "error"
 
 
-def _reject(ledger: Ledger, note: str, why: str):
-    ledger.append(actor="aws_readonly", action="aws-rejected", result="rejected", note=note)
+def _reject(ledger: Ledger, note: str, why: str, result: str = "rejected"):
+    ledger.append(actor="aws_readonly", action="aws-rejected", result=result, note=note)
     raise TabletopError(f"aws call rejected: {why}")
 
 
@@ -100,7 +107,10 @@ def call(dir: Path, account: str, service: str, operation: str, args: list, regi
     accounts = (read_json(dir / ".control" / "accounts.json", {}) or {}).get("accounts", {})
     if account not in accounts or not accounts[account].get("profile"):
         _reject(ledger, note, "account is not pinned")
-    entry = load_allowlist(SKILL).get((service, operation))
+    try:
+        entry = load_allowlist(SKILL).get((service, operation))
+    except TabletopError as e:
+        _reject(ledger, note, str(e), "error")
     if entry is None:
         _reject(ledger, note, "operation is not on the allowlist")
     if not REGION_RE.match(region or ""):
@@ -109,9 +119,10 @@ def call(dir: Path, account: str, service: str, operation: str, args: list, regi
         params = parse_params(list(args), entry.params)
     except TabletopError as e:
         _reject(ledger, note, str(e))
-    aws = shutil.which("aws")
-    if aws is None:
-        raise TabletopError("aws CLI not found")
+    found = shutil.which("aws")
+    aws = os.path.realpath(found) if found else None
+    if aws is None or not os.path.isabs(aws):
+        _reject(ledger, note, "aws CLI not found", "error")
 
     argv = [aws, service, entry.cli]
     for name, value in params.items():
