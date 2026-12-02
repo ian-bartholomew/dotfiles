@@ -16,6 +16,7 @@ ACTIONS = ("create", "modify", "use", "exists")
 AC_STATUSES = ("met", "unmet", "unverifiable")
 STEP_KINDS = ("gap", "incorrect")
 MAX_ESTIMATE = 1000
+NOTE_MAX = 300
 USAGE = "usage: apply_result.py <dir> <KEY> (<results.json> | --sim-failed <reason>)"
 
 
@@ -244,12 +245,16 @@ def apply(dir: Path, key: str, result: dict, dev_root: Path) -> str:
     rule = "gap-unverifiable" if any(ac["status"] == "unverifiable" for ac in acs) else "gap"
     for i, ac in enumerate(acs, start=1):
         if ac["status"] != "met":
+            seq = log("ac-result", None, None, ac["status"], f"AC {i}: {ac.get('ac')}"[:NOTE_MAX])
             findings.append(_finding("ac-gap", rule, key, f"AC {i} {ac['status']}: {ac.get('ac')} "
-                                     f"(evidence: {ac.get('evidence')})", f"{key}#{i}", table))
+                                     f"(evidence: {ac.get('evidence')})", f"{key}#{i}", table,
+                                     evidence=[{"run": RUN, "seq": seq}]))
     for i, s in enumerate(result.get("step_issues") or [], start=1):
         category, step_rule = ("step-gap", rule) if s["kind"] == "gap" else ("incorrect-step", "incorrect-step")
-        findings.append(_finding(category, step_rule, key, f"step {s.get('step')}: {s.get('detail')}",
-                                 f"{key}#{i}", table))
+        detail = f"step {s.get('step')}: {s.get('detail')}"
+        seq = log("step-issue", None, None, s["kind"], detail[:NOTE_MAX])
+        findings.append(_finding(category, step_rule, key, detail, f"{key}#{i}", table,
+                                 evidence=[{"run": RUN, "seq": seq}]))
 
     state.setdefault("applied", {})[key] = apply_id
     state.setdefault("needs", {})[key] = needs

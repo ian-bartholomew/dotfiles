@@ -51,6 +51,20 @@ class GraphTests(TabletopTestCase):
         self.assertIn(("external-risk", ["FAKE-26", "FAKE-27"]), pairs(self.g))
         self.assertNotIn("FAKE-27", self.g["nodes"])
 
+    def test_findings_cite_their_tickets(self):
+        self.assertTrue(self.g["findings"])
+        for f in self.g["findings"]:
+            self.assertEqual(f["evidence"], [{"ticket": t} for t in f["tickets"]], f["fingerprint"])
+        by_rule = {}
+        for f in self.g["findings"]:
+            by_rule.setdefault(f["rule"], []).append([e["ticket"] for e in f["evidence"]])
+        self.assertIn(["FAKE-26", "FAKE-27"], by_rule["cancelled-blocker"])
+        self.assertIn(["FAKE-11", "OUT-5"], by_rule["external-risk"])
+        self.assertIn(["FAKE-30"], by_rule["missing-ticket"])
+        [cycle] = by_rule["cycle"]
+        self.assertGreaterEqual(len(cycle), 2)
+        self.assertIn(["FAKE-25"], by_rule["hygiene"])
+
     def test_done_is_external(self):
         self.assertEqual(self.g["external"]["FAKE-17"]["reason"], "done")
 

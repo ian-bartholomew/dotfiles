@@ -102,6 +102,11 @@ class _World:
     def canon(self, cid: str) -> str:
         return self.matches.get(cid, cid)
 
+    def refs(self, ticket: str, cid: str) -> list:
+        """Ledger refs for ticket's lines on cid, or on any new entry matched to it, oldest first."""
+        out = [e for (t, c), evs in self.evidence.items() if t == ticket and self.canon(c) == cid for e in evs]
+        return sorted(out, key=lambda e: e["seq"])
+
     def entry(self, cid: str) -> dict:
         return self.catalog.get(cid) or self.entries[cid]
 
@@ -231,8 +236,11 @@ def _resolve(dir: Path, state: dict) -> tuple:
                                       evidence=[v["evidence"] for v in declared if v["evidence"]]))
     for cid, b in sorted(w.baseline.get("entries", {}).items()):
         if b.get("result") in UNVERIFIED_RESULTS and cid in w.catalog:
-            findings.append(w.finding("couldnt-verify", "couldnt-verify", w.catalog[cid]["mentioned_by"],
-                                      f"baseline lookup for {w.catalog[cid]['key']}: {b['result']}", cid))
+            tickets = w.catalog[cid]["mentioned_by"]
+            ev = [e for t in tickets for e in w.refs(t, cid) or [{"ticket": t}]]
+            findings.append(w.finding("couldnt-verify", "couldnt-verify", tickets,
+                                      f"baseline lookup for {w.catalog[cid]['key']}: {b['result']}", cid,
+                                      evidence=ev))
 
     new_entries = [{"id": eid, "kind": e["kind"], "key": e["key"], "description": e["description"],
                     "ticket": e["ticket"], "unresolved_needs": unresolved.get(eid, [])}
@@ -263,7 +271,7 @@ def _llm_finding(f: dict, w: _World, unverifiable: set) -> dict:
     if rule == "gap" and f["tickets"][0] in unverifiable:
         rule = "gap-unverifiable"
     out = make_finding(f["category"], rule, f["tickets"], f["detail"], subject=subject, producer=f.get("producer"),
-                       matched_by="llm", table=w.table)
+                       evidence=f.get("evidence") or [], matched_by="llm", table=w.table)
     out["origin"] = "llm"
     return out
 

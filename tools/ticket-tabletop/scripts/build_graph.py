@@ -192,7 +192,8 @@ def build(snapshot: dict, table) -> dict:
         return {"reason": reason, "status_class": status_class, "fetch_error": i.get("fetch_error")}
 
     def f(category, rule, tickets, detail, subject, affected=()):
-        findings.append(make_finding(category, rule, tickets, detail, subject=subject, affected=affected, table=table))
+        findings.append(make_finding(category, rule, tickets, detail, subject=subject, affected=affected,
+                                     evidence=[{"ticket": t} for t in tickets], table=table))
 
     for u in unit_keys:
         if status[u] == "done":

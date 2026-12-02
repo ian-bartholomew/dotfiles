@@ -13,6 +13,7 @@ KEY_RE = re.compile(r"^[A-Z][A-Z0-9]+-[0-9]+$")
 FINDING_ID_RE = re.compile(r"^F-[0-9]+$")
 ENTRY_ID_RE = re.compile(r"^E-[0-9]+$")
 CATALOG_ID_RE = re.compile(r"^C-[0-9]+$")
+RUN_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 METHODS = {"parent", "parent-link", "issue-links"}
 STATUS_CATEGORIES = {"new", "indeterminate", "done"}
 BASES = {"summary", "ac", "code"}
@@ -192,6 +193,50 @@ def validate_external(data, dir: Path) -> list:
     return errors
 
 
+class _Refs:
+    """Lazy lookups for evidence refs: committed ledger lines per run, and snapshot ticket keys."""
+
+    def __init__(self, dir: Path):
+        self.dir = dir
+        self._seqs: dict = {}
+        self._tickets = None
+
+    def seqs(self, run: str) -> set:
+        if run not in self._seqs:
+            committed = set((read_json(self.dir / "state.json") or {}).get("applied", {}).values())
+            ledger = Ledger(self.dir / "runs" / run / "ledger.jsonl", run)
+            self._seqs[run] = {e.get("seq") for e in ledger.entries(committed)}
+        return self._seqs[run]
+
+    def tickets(self):
+        if self._tickets is None:
+            snapshot = read_json(self.dir / "snapshot.json")
+            issues = snapshot.get("issues") if isinstance(snapshot, dict) else None
+            self._tickets = set(issues) if isinstance(issues, dict) else False
+        return self._tickets
+
+
+def _evidence_errors(evidence, where: str, refs: _Refs) -> list:
+    if not isinstance(evidence, list) or not evidence:
+        return [f"{where}.evidence: must be a non-empty list of refs"]
+    errors = []
+    for i, ref in enumerate(evidence):
+        at = f"{where}.evidence[{i}]"
+        if isinstance(ref, dict) and set(ref) == {"ticket"} and _is_key(ref["ticket"]):
+            tickets = refs.tickets()
+            if tickets is False:
+                errors.append(f"{at}: {refs.dir}/snapshot.json is missing")
+            elif ref["ticket"] not in tickets:
+                errors.append(f"{at}: {ref['ticket']} is not in snapshot.json")
+        elif (isinstance(ref, dict) and set(ref) == {"run", "seq"} and _is_str(ref["run"])
+              and RUN_RE.fullmatch(ref["run"]) and type(ref["seq"]) is int):
+            if ref["seq"] not in refs.seqs(ref["run"]):
+                errors.append(f"{at}: {ref['run']}#{ref['seq']} is not in that run's ledger")
+        else:
+            errors.append(f"{at}: must be {{ticket: KEY}} or {{run: name, seq: int}}")
+    return errors
+
+
 def validate_llm_findings(data, dir: Path) -> list:
     errors: list = []
     if not isinstance(data, dict):
@@ -215,12 +260,14 @@ def validate_llm_findings(data, dir: Path) -> list:
     if not isinstance(findings, list):
         errors.append("llm-findings.findings must be a list")
         findings = []
+    refs = _Refs(Path(dir))
     for i, f in enumerate(findings):
         where = f"findings[{i}]"
         if not isinstance(f, dict):
             errors.append(f"{where} must be an object")
             continue
-        for name in sorted(set(f) - {"category", "tickets", "subject", "producer", "detail"}):
+        errors += _evidence_errors(f.get("evidence"), where, refs)
+        for name in sorted(set(f) - {"category", "tickets", "subject", "producer", "detail", "evidence"}):
             errors.append(f"{where}: unknown field {name!r}")
         if not (_is_str(f.get("category")) and f["category"] in FINDING_CATEGORIES):
             errors.append(f"{where}.category: must be one of {sorted(FINDING_CATEGORIES)}")

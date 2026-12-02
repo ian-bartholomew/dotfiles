@@ -324,6 +324,53 @@ class ApplyTests(TabletopTestCase):
                if f["tickets"] == ["FAKE-12"]]
         self.assertEqual(got, [("ac-gap", "gap", "minor"), ("step-gap", "gap", "minor")])
 
+    def test_ac_and_step_findings_cite_own_ledger_lines(self):
+        r = copy.deepcopy(R11)
+        r["ac_results"][1]["status"] = "unmet"
+        r["step_issues"] = [{"step": 1, "kind": "gap", "detail": "no lifecycle policy"},
+                            {"step": 2, "kind": "incorrect", "detail": "wrong secret name"}]
+        apply(self.dir, "FAKE-11", r, DEV)
+        state = load_state(self.dir)
+        by_seq = {e["seq"]: e for e in self.lines("FAKE-11")}
+        self.assertEqual([e["action"] for e in by_seq.values()].count("ac-result"), 1)
+        refs = {}
+        for f in state["findings"]:
+            [ref] = f["evidence"]
+            self.assertEqual(ref["run"], "default")
+            refs[f["fingerprint"]] = by_seq[ref["seq"]]
+        ac, gap, wrong = (refs["ac-gap|FAKE-11#2|-"], refs["step-gap|FAKE-11#1|-"],
+                          refs["incorrect-step|FAKE-11#2|-"])
+        self.assertEqual((ac["action"], ac["result"], ac["catalog_id"], ac["apply_id"]),
+                         ("ac-result", "unmet", None, state["applied"]["FAKE-11"]))
+        self.assertEqual(ac["note"], "AC 2: Ingest client reads secret dev/fanflow/api-key")
+        self.assertEqual((gap["action"], gap["result"], gap["note"]),
+                         ("step-issue", "gap", "step 1: no lifecycle policy"))
+        self.assertEqual((wrong["action"], wrong["result"], wrong["note"]),
+                         ("step-issue", "incorrect", "step 2: wrong secret name"))
+
+    def test_ac_and_step_notes_truncated(self):
+        r = copy.deepcopy(R11)
+        r["ac_results"][0].update(status="unverifiable", ac="x" * 2000)
+        r["step_issues"] = [{"step": 1, "kind": "gap", "detail": "y" * 2000}]
+        apply(self.dir, "FAKE-11", r, DEV)
+        notes = [e["note"] for e in self.lines("FAKE-11") if e["action"] in ("ac-result", "step-issue")]
+        self.assertEqual(len(notes), 2)
+        self.assertTrue(all(len(n) == apply_result.NOTE_MAX for n in notes), [len(n) for n in notes])
+        self.assertTrue(notes[0].startswith("AC 1: xxx"))
+
+    def test_ac_findings_cite_committed_lines_after_crash_resume(self):
+        r = copy.deepcopy(R11)
+        r["ac_results"][0]["status"] = "unmet"
+        with mock.patch("apply_result.atomic_write_json", side_effect=OSError("boom")):
+            self.assertRaises(OSError, apply, self.dir, "FAKE-11", r, DEV)
+        aid = apply(self.dir, "FAKE-11", r, DEV)
+        [finding] = load_state(self.dir)["findings"]
+        [line] = [e for e in Ledger(self.ledger, "default").entries() if e["seq"] == finding["evidence"][0]["seq"]]
+        self.assertEqual((line["action"], line["apply_id"]), ("ac-result", aid))
+        before = self.ledger.read_bytes()
+        self.assertEqual(apply(self.dir, "FAKE-11", r, DEV), "skipped")
+        self.assertEqual(self.ledger.read_bytes(), before)
+
     def test_sim_failed_flag(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             apply_result.main([str(self.dir), "FAKE-11", "--sim-failed", "bad json twice"], dev_root=DEV)

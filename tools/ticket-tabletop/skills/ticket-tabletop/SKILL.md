@@ -109,7 +109,7 @@ Done when `<dir>/external.json` exists. For each key in `graph.external` (done u
 
 ### 6. Cost check
 
-Run this when any `topo` ticket isn't in the index's `# applied`. N is the length of `graph.nodes`. Print `<N> units to simulate, about $<N x 0.35> and <N> minutes` (measured end to end: about $0.35 and 1 minute per unit). If N > 40, ask with AskUserQuestion (Proceed or Stop). On Stop, end the session.
+Run this when any `topo` ticket isn't in the index's `# applied`. N is the length of `graph.nodes`. Print `<N> units to simulate, about $<N x 1.00> and <N x 2.5> minutes` (measured end to end on a real 14-unit Feature: about $1.00 and 2.5 minutes per unit). If N > 40, ask with AskUserQuestion (Proceed or Stop). On Stop, end the session.
 
 ### 7. Default pass
 
@@ -138,10 +138,13 @@ Write `<dir>/tmp/llm-findings.json`, ingest it as kind `llm-findings`, then run 
 {"matches": [{"entry": "E-001", "catalog_id": "C-005"}],
  "findings": [{"category": "incorrect-ac", "tickets": ["FAKE-16", "FAKE-15"],
    "subject": "dev/us-east-1/-/s3-bucket/dev-fanflow-events", "producer": null,
-   "detail": "FAKE-16 AC 2 wants KMS; FAKE-15 sets AES"}]}
+   "detail": "FAKE-16 AC 2 wants KMS; FAKE-15 sets AES",
+   "evidence": [{"ticket": "FAKE-16"}, {"ticket": "FAKE-15"}, {"run": "default", "seq": 12}]}]}
 ```
 
 `category` is one of `missing-dependency`, `missing-ticket`, `incorrect-ac`, `incorrect-step`, `ac-gap`, `step-gap`. `tickets` is non-empty. For `missing-dependency`, `tickets` is exactly `[needer, producer]` and `producer` is the producer's key, because step 10 reads `tickets[1]` as the producer. `subject` is the artifact key. `producer` is a ticket key or null.
+
+Every finding needs a non-empty `evidence` list, or ingest rejects it. A ref is one of two shapes, with no other fields: `{"ticket": "<KEY>"}` for a key in `snapshot.json`, or `{"run": "default", "seq": <N>}` for a line in `<dir>/runs/default/ledger.jsonl`. Cite a ticket ref for each ticket the finding is about. Add a ledger ref only for a line you actually found there, with Grep on that one file (`output_mode: "content"`).
 
 ### 9. Engineer count
 

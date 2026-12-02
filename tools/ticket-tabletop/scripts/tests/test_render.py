@@ -82,7 +82,8 @@ def build_fixture_run(case, dir: Path) -> None:
         ingest(dir, "llm-findings", put(dir, "llm.json", {
             "matches": [{"entry": "E-001", "catalog_id": "C-005"}],
             "findings": [{"category": "incorrect-ac", "tickets": ["FAKE-16"], "subject": "FAKE-16#2",
-                          "producer": None, "detail": "AC 2 asks for KMS, but FAKE-15 builds the bucket with AES"}]}))
+                          "producer": None, "detail": "AC 2 asks for KMS, but FAKE-15 builds the bucket with AES",
+                          "evidence": [{"ticket": "FAKE-16"}, {"ticket": "FAKE-15"}]}]}))
         ids = {f["fingerprint"]: f["id"] for f in finalize(dir)}
         fixes = {
             ids[f"missing-ticket|{test_reconcile.SSM_KEY}|-"]:
@@ -245,6 +246,17 @@ class RenderFixtureTests(TabletopTestCase):
                          "default#3, setup, #4")
         self.assertEqual(_evidence([{}]), "none")
         self.assertEqual(_evidence([]), "none")
+
+    def test_evidence_ticket_refs(self):
+        self.assertEqual(_evidence([{"ticket": "FAKE-16"}, {"run": "default", "seq": 3}]),
+                         "FAKE-16 (Jira snapshot), default#3")
+        self.assertEqual(_evidence([{"ticket": "<b>x</b>"}]), "&lt;b>x&lt;/b> (Jira snapshot)")
+
+    def test_every_finding_cites_evidence(self):
+        findings = load_state(self.dir)["findings"]
+        self.assertGreater(len(findings), 10)
+        self.assertEqual([f["fingerprint"] for f in findings if not f["evidence"]], [])
+        self.assertNotIn("- Evidence: none", render(self.dir, self.base))
 
     def test_injection_escaped(self):
         state = load_state(self.dir)

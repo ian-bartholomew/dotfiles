@@ -12,7 +12,7 @@ from helpers import FIXTURES, SKILL, TabletopTestCase
 from apply_result import apply
 from build_graph import build
 from reconcile import finalize, reconcile
-from tabletop_lib import TabletopError, atomic_write_json, load_severity, load_state, read_json
+from tabletop_lib import Ledger, TabletopError, atomic_write_json, load_severity, load_state, read_json
 from validate_catalog import main as validate_main
 
 FEATURE = FIXTURES / "feature"
@@ -210,6 +210,61 @@ class ReconcileTests(TabletopTestCase):
         atomic_write_json(self.dir / "baseline.json", baseline)
         [f] = [f for f in reconcile(self.dir)["findings"] if f["category"] == "couldnt-verify"]
         self.assertEqual((f["rule"], f["tickets"]), ("couldnt-verify", ["FAKE-12", "FAKE-13"]))
+
+    def test_baseline_couldnt_verify_cites_needer_ledger_lines(self):
+        baseline = read_json(self.dir / "baseline.json")
+        baseline["entries"]["C-004"] = {"result": "denied", "account": "dev"}
+        atomic_write_json(self.dir / "baseline.json", baseline)
+        [f] = [f for f in reconcile(self.dir)["findings"] if f["category"] == "couldnt-verify"]
+        committed = set(load_state(self.dir)["applied"].values())
+        lines = {e["seq"]: e for e in Ledger(self.dir / "runs" / "default" / "ledger.jsonl", "default")
+                 .entries(committed)}
+        expected = [{"run": "default", "seq": s} for s, e in sorted(lines.items())
+                    if e.get("catalog_id") == "C-004" and e.get("ticket") in f["tickets"]]
+        self.assertTrue(expected)
+        self.assertEqual(f["evidence"], expected)
+
+    def test_baseline_couldnt_verify_falls_back_to_ticket_refs(self):
+        catalog = read_json(self.dir / "catalog.json")
+        catalog["entries"]["C-097"] = {"kind": "s3-bucket", "key": "dev/us-east-1/-/s3-bucket/untouched",
+                                       "description": "test", "mentioned_by": ["FAKE-2", "FAKE-12"],
+                                       "origin": "catalog-pass", "seen_in_runs": [1, 2]}
+        atomic_write_json(self.dir / "catalog.json", catalog)
+        baseline = read_json(self.dir / "baseline.json")
+        baseline["entries"]["C-097"] = {"result": "unmapped", "account": "dev"}
+        atomic_write_json(self.dir / "baseline.json", baseline)
+        [f] = [f for f in reconcile(self.dir)["findings"] if "untouched" in f["fingerprint"]]
+        self.assertEqual(f["evidence"], [{"ticket": "FAKE-2"}, {"ticket": "FAKE-12"}])
+
+    def test_llm_finding_evidence_carried(self):
+        state = load_state(self.dir)
+        refs = [{"ticket": "FAKE-16"}, {"run": "default", "seq": 1}]
+        state["llm"] = {"matches": [], "findings": [
+            {"category": "incorrect-ac", "tickets": ["FAKE-16"], "subject": "FAKE-16#2", "producer": None,
+             "detail": "AC 2 conflicts", "evidence": refs}]}
+        atomic_write_json(self.dir / "state.json", state)
+        [f] = [f for f in finalize(self.dir) if f["origin"] == "llm"]
+        self.assertEqual(f["evidence"], refs)
+
+    def test_every_finding_cites_evidence(self):
+        r11 = copy.deepcopy(result("FAKE-11"))
+        r11["ac_results"][1]["status"] = "unverifiable"
+        r11["step_issues"] = [{"step": 1, "kind": "gap", "detail": "no lifecycle policy"},
+                              {"step": 2, "kind": "incorrect", "detail": "wrong secret name"}]
+        dir = self.fresh("FAKE-1-evidence", overrides={"FAKE-11": r11})
+        baseline = read_json(dir / "baseline.json")
+        baseline["entries"]["C-004"] = {"result": "denied", "account": "dev"}
+        atomic_write_json(dir / "baseline.json", baseline)
+        state = load_state(dir)
+        state["llm"] = {"matches": [], "findings": [
+            {"category": "incorrect-ac", "tickets": ["FAKE-16"], "subject": "FAKE-16#2", "producer": None,
+             "detail": "AC 2 conflicts", "evidence": [{"ticket": "FAKE-16"}]}]}
+        atomic_write_json(dir / "state.json", state)
+        findings = finalize(dir)
+        self.assertEqual({f["origin"] for f in findings}, {"graph", "apply", "reconcile", "llm"})
+        self.assertTrue({"ac-gap", "step-gap", "incorrect-step", "couldnt-verify", "external-risk", "hygiene",
+                         "cycle", "missing-ticket"} <= {f["category"] for f in findings})
+        self.assertEqual([f["fingerprint"] for f in findings if not f["evidence"]], [])
 
     def test_unverified_aws_need_is_couldnt_verify(self):
         eks = "dev/us-east-1/-/eks-cluster/dev-eks"

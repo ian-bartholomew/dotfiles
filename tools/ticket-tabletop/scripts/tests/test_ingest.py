@@ -10,9 +10,10 @@ from pathlib import Path
 from helpers import FIXTURES, SKILL, TabletopTestCase
 
 from ingest_llm import ingest
-from tabletop_lib import TabletopError
+from tabletop_lib import Ledger, TabletopError
 
 FEATURE = FIXTURES / "feature"
+ABSENT = object()
 
 
 class IngestTests(TabletopTestCase):
@@ -96,15 +97,56 @@ class IngestTests(TabletopTestCase):
             ingest(self.dir, kind, self.put("body.json", body))
         return str(cm.exception)
 
+    def llm_run(self) -> None:
+        """A run dir with the fixture snapshot and a ledger holding one committed and one crashed apply line."""
+        (self.dir / "state.json").write_text(json.dumps({"phase": "setup", "applied": {"FAKE-2": "apply-ok"}}))
+        (self.dir / "snapshot.json").write_text((FEATURE / "snapshot.json").read_text())
+        ledger = Ledger(self.dir / "runs" / "default" / "ledger.jsonl", "default")
+        (self.dir / "runs" / "default").mkdir(parents=True)
+        ledger.append(actor="engineer", ticket="FAKE-2", apply_id="apply-ok", action="assume", catalog_id="C-007")
+        ledger.append(actor="engineer", ticket="FAKE-2", apply_id="apply-crashed", action="assume",
+                      catalog_id="C-007")
+
+    def llm_body(self, evidence) -> dict:
+        finding = {"category": "ac-gap", "tickets": ["FAKE-2"], "subject": "s", "producer": None, "detail": "d"}
+        if evidence is not ABSENT:
+            finding["evidence"] = evidence
+        return {"matches": [{"entry": "E-001", "catalog_id": "C-004"}], "findings": [finding]}
+
     def test_llm_findings_written_to_state(self):
-        (self.dir / "state.json").write_text(json.dumps({"phase": "setup"}))
-        body = {"matches": [{"entry": "E-001", "catalog_id": "C-004"}],
-                "findings": [{"category": "ac-gap", "tickets": ["AB-1"], "subject": "s", "producer": None,
-                              "detail": "d"}]}
+        self.llm_run()
+        body = self.llm_body([{"ticket": "FAKE-2"}, {"run": "default", "seq": 1}])
         ingest(self.dir, "llm-findings", self.put("f.json", body))
         state = json.loads((self.dir / "state.json").read_text())
         self.assertEqual(state["llm"], body)
         self.assertEqual(state["phase"], "setup")
+
+    def test_llm_finding_evidence_rejections(self):
+        self.llm_run()
+        cases = {
+            "missing": (ABSENT, "findings[0].evidence: must be a non-empty list"),
+            "empty": ([], "findings[0].evidence: must be a non-empty list"),
+            "not a list": ({"ticket": "FAKE-2"}, "findings[0].evidence: must be a non-empty list"),
+            "nonexistent seq": ([{"run": "default", "seq": 99}], "findings[0].evidence[0]: default#99 is not in"),
+            "uncommitted seq": ([{"run": "default", "seq": 2}], "findings[0].evidence[0]: default#2 is not in"),
+            "unknown run": ([{"run": "other", "seq": 1}], "findings[0].evidence[0]: other#1 is not in"),
+            "path run": ([{"run": "../default", "seq": 1}], "findings[0].evidence[0]: must be"),
+            "unknown ticket": ([{"ticket": "NOPE-9"}], "findings[0].evidence[0]: NOPE-9 is not in snapshot.json"),
+            "bool seq": ([{"run": "default", "seq": True}], "findings[0].evidence[0]: must be"),
+            "extra key": ([{"ticket": "FAKE-2", "seq": 1}], "findings[0].evidence[0]: must be"),
+            "not an object": (["FAKE-2"], "findings[0].evidence[0]: must be"),
+        }
+        before = (self.dir / "state.json").read_bytes()
+        for name, (evidence, needle) in cases.items():
+            with self.subTest(name):
+                self.assertIn(needle, self.rejected("llm-findings", self.llm_body(evidence)))
+                self.assertEqual((self.dir / "state.json").read_bytes(), before)
+
+    def test_llm_ticket_ref_needs_snapshot(self):
+        self.llm_run()
+        (self.dir / "snapshot.json").unlink()
+        self.assertIn("snapshot.json is missing",
+                      self.rejected("llm-findings", self.llm_body([{"ticket": "FAKE-2"}])))
 
     def test_draft_fixes_written_to_state(self):
         (self.dir / "state.json").write_text(json.dumps(

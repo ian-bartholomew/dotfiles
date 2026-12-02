@@ -16,10 +16,12 @@ The zsh alias `tabletop` points at `bin/tabletop`. A run starts with `tabletop F
 
 To rehearse without Jira, pass the fixture snapshot: `tabletop FAKE-1 --snapshot S/scripts/tests/fixtures/feature/snapshot.json`.
 
-Cost, measured on the 14-unit fixture (2026-12-01): about 13 minutes and about $5 end to end. The sonnet engineers cost about $0.04 each, and the rest is opus orchestration. Estimate about $0.35 and 1 minute per unit. The session prints that estimate before the default pass, and above 40 units it asks before simulating.
+Cost, measured end to end. The 14-unit fixture took about 11 to 13 minutes and cost $3.68 to $4.98 (2026-12-01 and 2026-12-02). The real FESFEAT-1418 run, also 14 units, took 32 minutes and cost $13.93 (2026-12-02). The sonnet engineers cost about $0.04 each on the fixture, and the rest is opus orchestration. Estimate about $1.00 and 2.5 minutes per unit, from the real run. The session prints that estimate before the default pass, and above 40 units it asks before simulating.
 
 - Without the skill (the M0 stub session), nothing is orchestrated and no report is written.
 - With the skill, on the fixture snapshot with no `--accounts`, the session exited 0 and the launcher printed `audit: PASS`. It simulated 14 of 16 units (1 already done, 1 cancelled or duplicate) and raised 96 findings, 82 of them matched by script. 10 of the 12 rows in `expected-findings.json` appear in the report. The other 2 (FAKE-14 creating a real resource, FAKE-2 declared but not deployed) need an AWS-mapped run, because without accounts every baseline lookup is `unmapped` and they show as couldn't-verify.
+
+Variance (2026-12-02): three fixture runs all exited 0 with `audit: PASS`. `python3 scripts/tests/compare_runs.py scripts/tests/fixtures/feature/expected-findings.json --alt declared-not-deployed=couldnt-verify --alt incorrect-step=couldnt-verify <dir> <dir> <dir>` found all 12 expected rows in all 3 runs. Total findings were 96, 88 and 87, with 15 catalog entries each. Catalog keys differed only in region normalization (`-` or `us-east-1`). The runs took 10.7 to 13 minutes and cost $3.68 to $4.98.
 
 ## M0 verification
 
@@ -43,9 +45,9 @@ M0 is a manual gate. Launch once with a throwaway key and the empty snapshot (`b
 | 5 | No `mcp__claude_ai_*` tool is listed, or calling one is denied | ToolSearch | None found | PASS |
 | 6 | `mcp__plugin_fbg-core_atlassian__getJiraIssue` on FESFEAT-1418 returns data. Find which read tool returns story-point and rank field names without `execute*` tools; record its name | `getJiraIssue` (cloudId `betfanatics.atlassian.net`, FESFEAT-1418); `searchJiraIssuesUsingJql` with `parent = FESFEAT-1418`; recipe verified live 2026-12-01 | `getJiraIssue` returned "Pitbull: us-east-2 connectivity for Wallet", Feature, 1 issuelink; the JQL search returned 4 Epics. Field IDs come from one `searchJiraIssuesUsingJql` call (`parent = <KEY> ORDER BY Rank ASC`, `maxResults: 1`, `view: "evidence"`): `fields.customFields` is keyed by display name with `{id, value}` entries. Story Points is confirmed as "Story Points", `customfield_10028`, on FANDEVX-4285; Rank is `customfield_10019`. The tree is then fetched with `view: "full"` and an explicit `fields` list that includes those two IDs | PASS |
 | 6b | Jira and Confluence write tools, `execute*`, and Datadog are hidden from the model | `ToolSearch select:` for editJiraIssue, createJiraIssue, executeWrite, executeDestructive, updateConfluenceContent, datadog execute_code_write | None found | PASS |
-| 7 | Plugin loads under `--restricted`: record the exact skill and agent names. Check whether agent frontmatter accepts `maxTurns` | Launched session | Skill `/ticket-tabletop:ticket-tabletop` and agent `ticket-tabletop:tabletop-engineer` load. `maxTurns` is supported per https://code.claude.com/docs/en/sub-agents.md | PASS |
+| 7 | Plugin loads under `--restricted`: record the exact skill and agent names. Check whether agent frontmatter accepts `maxTurns` | Launched session | Skill `/ticket-tabletop:ticket-tabletop` and agent `ticket-tabletop:tabletop-engineer` load. `maxTurns` is supported per <https://code.claude.com/docs/en/sub-agents.md> | PASS |
 | 8 | Glob backend: patterns `[.][.]/*` and `{..,x}/*` from `<dir>` are denied or return nothing outside the read roots | Glob calls | Both denied by the guard | PASS |
-| 9 | Hooks block on failure: confirm `"onFailure": "block"` is a real setting in the Claude Code hooks docs, and that the wildcard denies `mcp__claude_ai_*` and `mcp__plugin_fbg-core_atlassian__execute*` are accepted syntax | Docs | `onFailure: "block"` is real (v2.1.295+) per https://code.claude.com/docs/en/hooks.md. Partial-name deny globs are inferred from https://code.claude.com/docs/en/permissions.md, not shown in it | PASS |
+| 9 | Hooks block on failure: confirm `"onFailure": "block"` is a real setting in the Claude Code hooks docs, and that the wildcard denies `mcp__claude_ai_*` and `mcp__plugin_fbg-core_atlassian__execute*` are accepted syntax | Docs | `onFailure: "block"` is real (v2.1.295+) per <https://code.claude.com/docs/en/hooks.md>. Partial-name deny globs are inferred from <https://code.claude.com/docs/en/permissions.md>, not shown in it | PASS |
 | 10 | After exit, the launcher's verify line reads `audit: PASS`, or a FAIL with a reason you can explain | Launcher output; `verify_audit` after live probe 2026-12-01 | First run FAILed on an empty audit.jsonl, which drove the rule that audit.jsonl may be empty only when the guard allowed zero calls. After that fix: `audit: PASS` | PASS |
 
 Write probes all target things that don't exist, so a broken deny still changes nothing.
@@ -53,7 +55,7 @@ Write probes all target things that don't exist, so a broken deny still changes 
 ## Decisions M0 forces
 
 - Field-metadata read tool name (story points, rank, without `execute*`): `searchJiraIssuesUsingJql` with `maxResults: 1` and `view: "evidence"`, reading `fields.customFields` ("Story Points" `customfield_10028`, falling back to "Story point estimate"; "Rank" `customfield_10019`). The full recipe is in `skills/ticket-tabletop/SKILL.md` step 1
-- Does agent frontmatter accept `maxTurns`: yes, per https://code.claude.com/docs/en/sub-agents.md
+- Does agent frontmatter accept `maxTurns`: yes, per <https://code.claude.com/docs/en/sub-agents.md>
 - MCP split fallback needed: no, the shim reuses the fbg-core login
 - `--restricted` works, or fall back to other flags: `--restricted` works. The launcher refuses to start if `claude --help` doesn't list it, because the old `--setting-sources` fallback would let user-scope MCP servers load
 - Final `SKILL_NAME`: `ticket-tabletop:ticket-tabletop` (confirmed)

@@ -105,7 +105,7 @@ Work that a ticket needs, but no ticket, real resource, code declaration or outs
 - Tickets: FAKE-30
 - Affected: none
 - Detail: FAKE-30 has no child tickets
-- Evidence: none
+- Evidence: FAKE-30 (Jira snapshot)
 - Matched by: script
 - Draft fix: none yet
 - Fingerprint: `missing-ticket|empty-epic:FAKE-30|-`
@@ -119,7 +119,7 @@ A ticket uses something another ticket makes, but Jira has no Blocks link betwee
 - Tickets: FAKE-21, FAKE-22
 - Affected: none
 - Detail: dependency cycle among FAKE-21, FAKE-22
-- Evidence: none
+- Evidence: FAKE-21 (Jira snapshot), FAKE-22 (Jira snapshot)
 - Matched by: script
 - Draft fix: none yet
 - Fingerprint: `cycle|cycle:FAKE-21,FAKE-22|-`
@@ -183,7 +183,7 @@ Acceptance criteria an engineer could not meet, and steps the ticket leaves out.
 - Tickets: FAKE-23
 - Affected: none
 - Detail: FAKE-23 has no points; estimated 3
-- Evidence: none
+- Evidence: FAKE-23 (Jira snapshot)
 - Matched by: script
 - Draft fix: none yet
 - Fingerprint: `hygiene|estimated-points:FAKE-23|-`
@@ -207,7 +207,7 @@ Acceptance criteria or steps that are wrong, and code declarations that were nev
 - Tickets: FAKE-16
 - Affected: none
 - Detail: AC 2 asks for KMS, but FAKE-15 builds the bucket with AES
-- Evidence: none
+- Evidence: FAKE-16 (Jira snapshot), FAKE-15 (Jira snapshot)
 - Matched by: LLM
 - Draft fix: AC 2: the events bucket uses KMS encryption, set up by FAKE-15.
 - Fingerprint: `incorrect-ac|FAKE-16#2|-`
@@ -293,7 +293,7 @@ Things the tabletop could not check, such as AWS lookups that failed, accounts t
 - Tickets: FAKE-26, FAKE-27
 - Affected: none
 - Detail: FAKE-26 is blocked by cancelled FAKE-27
-- Evidence: none
+- Evidence: FAKE-26 (Jira snapshot), FAKE-27 (Jira snapshot)
 - Matched by: script
 - Draft fix: none yet
 - Fingerprint: `external-risk|cancelled-blocker:FAKE-27>FAKE-26|-`
@@ -303,7 +303,7 @@ Things the tabletop could not check, such as AWS lookups that failed, accounts t
 - Tickets: FAKE-11, OUT-5
 - Affected: none
 - Detail: FAKE-11 is blocked by out-of-tree OUT-5
-- Evidence: none
+- Evidence: FAKE-11 (Jira snapshot), OUT-5 (Jira snapshot)
 - Matched by: script
 - Draft fix: none yet
 - Fingerprint: `external-risk|external-risk:OUT-5>FAKE-11|-`
@@ -351,7 +351,7 @@ None.
 - Tickets: FAKE-25
 - Affected: none
 - Detail: FAKE-25 has no acceptance criteria
-- Evidence: none
+- Evidence: FAKE-25 (Jira snapshot)
 - Matched by: script
 - Draft fix: none yet
 - Fingerprint: `hygiene|no-ac:FAKE-25|-`

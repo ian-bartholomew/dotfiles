@@ -108,8 +108,10 @@ def _evidence(refs) -> str:
     out = []
     for e in refs:
         run, seq = e.get("run"), e.get("seq")
-        if run is not None or seq is not None:
-            out.append(f"{run if run is not None else ''}{'#' + str(seq) if seq is not None else ''}")
+        if e.get("ticket") is not None:
+            out.append(_text(f"{e['ticket']} (Jira snapshot)"))
+        elif run is not None or seq is not None:
+            out.append(_text(f"{run if run is not None else ''}{'#' + str(seq) if seq is not None else ''}"))
     return ", ".join(out) or "none"
 
 
