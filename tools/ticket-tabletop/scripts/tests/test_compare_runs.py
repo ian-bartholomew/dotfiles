@@ -18,7 +18,9 @@ class CompareRunsTest(TabletopTestCase):
         (d / "state.json").write_text(json.dumps({"findings": findings}))
         if keys is not None:
             (d / "catalog.json").write_text(
-                json.dumps({"entries": [{"key": k} for k in keys]}))
+                json.dumps({"entries": {
+                    "C-%03d" % i: {"kind": "x", "key": k}
+                    for i, k in enumerate(keys, 1)}}))
         return str(d)
 
     def expected(self, rows=ROWS):
@@ -62,6 +64,12 @@ class CompareRunsTest(TabletopTestCase):
         code, out = self.call(self.expected(), "--alt", "cycle=couldnt-verify", *dirs)
         self.assertEqual(code, 0)
         self.assertIn("via alt: couldnt-verify x2", out)
+
+    def test_catalog_entries_as_list(self):
+        d = self.root / "lst"
+        d.mkdir()
+        (d / "catalog.json").write_text(json.dumps({"entries": [{"key": "k"}]}))
+        self.assertEqual(compare_runs.catalog_keys(d), {"k"})
 
     def test_missing_state_json(self):
         d = self.root / "empty"

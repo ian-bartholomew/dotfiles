@@ -38,7 +38,10 @@ def catalog_keys(run_dir):
     path = run_dir / "catalog.json"
     if not path.is_file():
         return set()
-    return {e["key"] for e in load_json(path).get("entries", []) if "key" in e}
+    entries = load_json(path).get("entries", [])
+    if isinstance(entries, dict):
+        entries = entries.values()
+    return {e["key"] for e in entries if "key" in e}
 
 
 def main(argv=None):
