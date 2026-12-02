@@ -41,13 +41,13 @@ No plan at <path>. Pass an existing file or omit the argument to pick from recen
 With no path, list the 10 most recent candidates:
 
 ```bash
-{ ls -t ~/.claude/plans/*.md 2>/dev/null
-  ls -t "$(pwd)/docs/superpowers/specs/"*.md 2>/dev/null
-  ls -t "$(pwd)/docs/plans/"*.md "$(pwd)/plans/"*.md 2>/dev/null
-} | grep -v -- '-review-' | head -10
+bash -c 'shopt -s nullglob
+  files=(~/.claude/plans/*.md "$PWD"/docs/superpowers/specs/*.md "$PWD"/docs/plans/*.md "$PWD"/plans/*.md)
+  [ ${#files[@]} -gt 0 ] && ls -t "${files[@]}"' \
+  | awk -F/ '$NF !~ /-review-[0-9]{4}-[0-9]{2}-[0-9]{2}/' | head -10
 ```
 
-Offer them via `AskUserQuestion` (label: path relative to `$HOME`; description: mtime and first `#` heading). With no candidates, tell the user to pass a path. Bind the result to `$PLAN_PATH`.
+Offer them via `AskUserQuestion` (label: path relative to `$HOME`; description: mtime and first `#` heading). With no candidates, tell the user to pass a path. In unattended mode, don't guess: fail fast and say a path is required. Bind the result to `$PLAN_PATH`.
 
 If the plan is under 50 words, refuse: `Plan looks too short to meaningfully review (<N> words).`
 
@@ -79,16 +79,16 @@ REVIEW_PATH=<plan dir>/<plan stem>-review-<YYYY-MM-DD>.md   # add -2, -3 if it e
 **4a. Model-skeptic prompt file.** The external CLIs run sandboxed and can't reliably read arbitrary paths, so inline the plan:
 
 ```bash
-SKEPTIC_DIR=$(mktemp -d); echo "$SKEPTIC_DIR"
+mktemp -d
 ```
 
-`Write` `$SKEPTIC_DIR/prompt.txt` with the model-skeptic prompt below: briefing and ledger filled in, the full current plan text inlined, and the contents of any grounding files that are small enough to inline (skip anything over ~300 lines and say it was skipped). A fresh directory each round keeps them reviewing the current plan.
+Shell variables don't survive between Bash calls, so use the literal path it prints (written `<SKEPTIC_DIR>` below) in every later call. `Write` `<SKEPTIC_DIR>/prompt.txt` with the model-skeptic prompt below: briefing and ledger filled in, the full current plan text inlined, and the contents of any grounding files that are small enough to inline (skip any file over ~300 lines, and stop adding files once the prompt passes ~200 KB; say what was skipped). `council-round.sh` refuses prompts over 500,000 bytes. A fresh directory each round keeps them reviewing the current plan.
 
 **4b. Dispatch in one message**: three `Agent` calls (`subagent_type: "general-purpose"`, one per persona) plus one `Bash` call:
 
 ```bash
 COUNCIL_TIMEOUT=300 ~/.claude/skills/council/scripts/council-round.sh \
-  --prompt-file "$SKEPTIC_DIR/prompt.txt" --out-dir "$SKEPTIC_DIR" \
+  --prompt-file "<SKEPTIC_DIR>/prompt.txt" --out-dir "<SKEPTIC_DIR>" \
   --members codex,antigravity
 ```
 
@@ -200,9 +200,10 @@ You are a Technical Project Manager red-teaming this plan. Your lens:
 You are an independent senior engineer red-teaming the plan below across
 any dimension: technical, operational, architectural, delivery, security.
 
-[shared reviewer brief, with <ROLE> = "<Model> - Independent Skeptic".
- Both CLIs get the same file; label each report from its output filename:
- codex.out -> Codex, antigravity.out -> Antigravity. Grounding files are
+[shared reviewer brief, with <ROLE> = "Independent Skeptic".
+ Both CLIs get the same file, so when you read the reports back, label each
+ from its output filename: codex.out -> Codex, antigravity.out ->
+ Antigravity. Grounding files are
  inlined below because you can't read the paths.]
 
 --- BEGIN PLAN ---
@@ -218,7 +219,7 @@ any dimension: technical, operational, architectural, delivery, security.
 
 Read each `ok` model-skeptic output. A `failed` or `failed(timeout)` member, or any report missing a `### Verdict:` line, counts as verdict `unknown`: keep its raw text for the review file but don't merge from it. Don't fabricate output. If Antigravity's log shows a denied permission prompt, note it; that's a `council-round.sh` problem, not something to fix here.
 
-Append the round's raw reports to `$REVIEW_PATH` (create it on round 1 with the header from Step 9). This is the full record, so chat doesn't need it.
+Append the round's raw reports to `$REVIEW_PATH` (on round 1, create it with just the `# Adversarial review: <plan title>` line; Step 9 adds the summary sections above the round reports). This is the full record, so chat doesn't need it.
 
 Merge all findings into one list. Two findings are the same when they target the same plan section and propose overlapping fixes; when in doubt, keep them separate. Tag sources with `PE`, `ARCH`, `TPM`, `CODEX`, `AGY`. A merged finding takes the highest severity any source gave it. Agreement across model families is a signal; note it, but don't treat a lone finding as weaker by default. Half of all real findings historically came from one reviewer.
 
@@ -263,11 +264,15 @@ Full reports: <REVIEW_PATH>
 - **Apply recommended (Recommended)**: everything marked `apply`. List any `ask` items in the question so the user can answer them in "Other".
 - **Pick by number**: the user types numbers (`1,3,5`) in "Other". Re-prompt once if unparseable, then treat it as "Done".
 - **Apply all, including rejected**: for when the user disagrees with your triage.
-- **Done**: apply nothing, go to Step 9.
+- **Done**: apply nothing; go to Step 8 to record the ledger, then stop.
+
+An `ask` item the user answers becomes `apply` or `reject` per their answer. One they don't answer becomes `deferred` and goes to Open items.
 
 In unattended mode, take "Apply recommended", leave `ask` items unapplied as `deferred`, and record the choice in the review file.
 
 ## Step 8: Apply and loop
+
+Run this step every round, including after "Done" or convergence with nothing to apply, so the ledger stays complete.
 
 For each accepted finding, `Edit` `$PLAN_PATH`: append to the target section by default, or do a surgical replacement when the finding asks to change existing text. Use the shortest unique `old_string` that works; on failure, retry with more context, then warn and skip. A skipped finding goes in the ledger as `deferred (edit failed)`.
 
@@ -277,7 +282,7 @@ Add every finding from this round to `LEDGER` with its outcome (`applied`, `reje
 
 - **Converged** or user picked **Done**: go to Step 9.
 - **ROUND < ROUND_CAP**: increment `ROUND`, go to Step 4.
-- **ROUND == ROUND_CAP**: ask `Round cap reached. Run another round, or stop?` (Another round / Stop). In unattended mode, stop. "Another round" raises the cap by one.
+- **ROUND == ROUND_CAP**: ask `Round cap reached. Run another round, or stop?` (Another round / Stop). In unattended mode, or when the caller set the cap as a hard limit, stop without asking. "Another round" raises the cap by one.
 
 ## Step 9: Write the review file and summarize
 
@@ -338,5 +343,5 @@ Review: <REVIEW_PATH>
 ## Related
 
 - `~/.claude/skills/council/SKILL.md`: source of `council-round.sh`.
-- `~/.claude/skills/start-ticket/SKILL.md`: calls this skill with a 2-round cap.
+- `~/.claude/skills/start-ticket/SKILL.md`: runs this skill once with a hard 2-round cap.
 - `~/.claude/skills/terraform-review/SKILL.md`: confidence-filtered, lens-based review for Terraform diffs.
