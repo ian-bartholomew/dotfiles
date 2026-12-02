@@ -1,6 +1,6 @@
 ---
 name: start-ticket
-description: Start working on a JIRA ticket: fetches ticket details, creates a git worktree on a new branch, and plans the implementation using a grill session.
+description: Start working on a JIRA ticket by fetching its details, creating a git worktree on a new branch, and planning the implementation with a grill session.
 arguments:
   - name: ticket
     description: JIRA ticket key (e.g. FANDEVX-1234)
