@@ -221,6 +221,10 @@ def _split_key(key: str) -> list:
     return parts
 
 
+def split_key(key: str) -> list:
+    return _split_key(key)
+
+
 def normalize_key(key: str, kinds) -> str:
     account, region, scope, kind, name = _split_key(key)
     kind = kind.lower()
