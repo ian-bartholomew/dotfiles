@@ -23,6 +23,15 @@ Cost, measured end to end. The 14-unit fixture took about 11 to 13 minutes and c
 
 Variance (2026-12-02): three fixture runs all exited 0 with `audit: PASS`. `python3 scripts/tests/compare_runs.py scripts/tests/fixtures/feature/expected-findings.json --alt declared-not-deployed=couldnt-verify --alt incorrect-step=couldnt-verify <dir> <dir> <dir>` found all 12 expected rows in all 3 runs. Total findings were 96, 88 and 87, with 15 catalog entries each. Catalog keys differed only in region normalization (`-` or `us-east-1`). The runs took 10.7 to 13 minutes and cost $3.68 to $4.98.
 
+Acceptance on FESFEAT-1418 (2026-12-02), with `--accounts dev=fanapp-dev.AdministratorAccess`:
+
+- The real run exited 0 with `audit: PASS` and 0 allowed mutating calls. It simulated all 14 units and raised 210 findings (7 blocker, 180 major, 23 minor; 196 not hygiene). That run showed that most findings cited no evidence. The fix adds a `{"ticket": KEY}` ref for graph findings, writes a ledger line for each AC and step issue, and makes LLM ingest reject findings that cite nothing.
+- The run made no AWS calls, because its 4 AWS catalog entries are all in `fcore-prod-1-us-east-2`, which wasn't mapped. A direct wrapper check against dev returned `ok` for `sts GetCallerIdentity` and `not-found` for `HeadBucket` on a made-up bucket. Both calls were ledgered.
+- Ablation: two Blocks links (FANDEVX-4440 to 4442, FANDEVX-4460 to 4462) and one ticket (FANDEVX-4443) were deleted from a copy of the snapshot. That run also exited 0 with `audit: PASS`, and every one of its 174 findings cited evidence. It found all three as new findings: two missing dependencies, and a missing ticket for the access approval that 4443 covered.
+- Findings review: the user reviewed a stratified sample of 40 (all 7 blockers plus 33 majors across categories) and rejected none.
+
+Most majors on a cross-team infra Feature come from the severity rule that makes AC and step gaps major when an AC can only be checked at runtime. Expect a high major count on that kind of ticket tree.
+
 ## M0 verification
 
 M0 is a manual gate. Launch once with a throwaway key and the empty snapshot (`bin/tabletop FAKE-1 --snapshot S/scripts/tests/fixtures/m0-snapshot.json`), run each item, and fill in the table. Any failure stops the build: write what failed and the fallback, then bring it back for a decision.
