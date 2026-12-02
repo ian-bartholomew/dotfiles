@@ -70,7 +70,7 @@ tabletop <KEY> [--project <name>] [--accounts dev=<profile>,...] [--snapshot <fi
 
 - `<KEY>`: a FESFEAT Feature, an Epic, or a Story. Must match `^[A-Z][A-Z0-9]+-[0-9]+$`. Bugs and Sub-tasks are refused.
 - `--project <name>`: must match `^[a-z0-9-]+$` and exist under `~/Documents/Work/projects/`. Writes output under `<project>/tabletops/` and appends a `log.md` entry.
-- `--accounts`: maps account names to AWS CLI profiles. Default: the dev account only, region `us-east-1` unless a ticket names another.
+- `--accounts`: maps account names to AWS CLI profiles. Without it, AWS is not checked at all: every AWS baseline lookup is `unmapped`, and the report header says `AWS: not checked, because no accounts were given`. Region is `us-east-1` unless a ticket names another.
 - `--snapshot <file>`: use a saved `snapshot.json` instead of fetching Jira. Used by fixtures, the ablation test, and re-runs on an edited snapshot.
 
 ## Launcher and locked-down session
@@ -105,8 +105,8 @@ ENABLE_CLAUDEAI_MCP_SERVERS=false claude --restricted \
 `tabletop-settings.json`:
 - `permissions.allow`:
   - `Read(//<dir>/**)`, `Read(//<skill-dir>/**)`, `Read(~/dev/**)`, `Read(~/Documents/Work/wiki/**)`, and the project dir when `--project` is set. Anything else is denied by `dontAsk`, so reads are an allowlist.
-  - `Write(//<dir>/**)`, `Edit(//<dir>/**)`, plus the project's `log.md` when `--project` is set
-  - `Bash(python3 //<skill-dir>/scripts/<name>.py *)` per script, and `Bash(//<skill-dir>/scripts/aws_readonly.sh *)`. Compound commands need every part allowed, so `a && curl ...` is denied.
+  - `Edit(//<dir>/tmp/**)` and `Edit(//<dir>/runs/default/results/**)`, plus `Edit(//<project>/log.md)` when `--project` is set. An `Edit` rule also covers the Write tool, so there are no `Write` rules. The guard enforces the same roots, allows only an appending Edit on `log.md` (`new_string` starts with `old_string`, never Write), and denies any path with a `.control` part.
+  - `Bash(python3 //<skill-dir>/scripts/<name>.py *)` per script, including `aws_readonly.py`. Compound commands need every part allowed, so `a && curl ...` is denied.
   - `mcp__plugin_fbg-core_atlassian__getJiraIssue`, `mcp__plugin_fbg-core_atlassian__searchJiraIssuesUsingJql`, and the field-metadata read tool, by full name
   - `Agent(ticket-tabletop:tabletop-engineer)`, `AskUserQuestion`, `ToolSearch`
 - `permissions.deny`:
@@ -114,9 +114,9 @@ ENABLE_CLAUDEAI_MCP_SERVERS=false claude --restricted \
   - every Atlassian write and execute tool by full name, plus `mcp__plugin_fbg-core_atlassian__execute*`
   - `mcp__claude_ai_*` (claude.ai connectors; also switched off by the env var)
   - `WebFetch`, `WebSearch`, `NotebookEdit`
-  - secret paths even inside allowed dirs: `**/.env*`, `**/*.tfstate*`, `**/*.tfvars`, `**/.terraform/**`, `**/*.pem`, `**/*.key`, `**/*secret*`, `**/*credentials*`, `**/.git-credentials`, `**/.npmrc`
+  - secret paths even inside allowed dirs, rendered from `SECRET_GLOBS` in `tabletop_lib.py`, the one list the guard and `verify_declaration` also use: `**/.env*`, `**/*.tfstate*`, `**/*.tfvars`, `**/*.tfvars.json`, `**/.terraform/**`, `**/*.pem`, `**/*.key`, `**/*secret*`, `**/*credentials*`, `**/.git-credentials`, `**/.npmrc`, `**/.netrc`, `**/.pypirc`, `**/.docker/config.json`, `**/*kubeconfig*`, `**/id_rsa*`, `**/id_ed25519*`, `**/.git/config`
 - `hooks` (each with `"onFailure": "block"`):
-  - PreToolUse `tabletop_guard.py`: repeats the Bash allowlist, rejects newlines, `&`, `;`, `|`, `$(`, backticks, `<(`, `>(`, and redirects; resolves symlinks on every Read, Grep, and Glob path and blocks anything that lands outside the read allowlist.
+  - PreToolUse `tabletop_guard.py`: repeats the Bash allowlist, rejects newlines, `&`, `;`, `|`, `$(`, backticks, `<(`, `>(`, and redirects; resolves symlinks on every Read, Grep, and Glob path and blocks anything that lands outside the read allowlist. Grep over a directory is allowed only with `output_mode: files_with_matches`, no `type`, and a `glob` matching `^(\*\*/)?\*\.(tf|hcl|py|go|ts|js|java|kt|sh|md|yaml|yml)$`; Grep on a single file goes through the per-file secret check. Agent calls may carry only `subagent_type`, `prompt` and `description`. Engineer subagents read only `runs/default/briefs/**` among tabletop files.
   - PostToolUse `tabletop_audit.py`: appends every tool call (tool, input summary, result status, `agent_type`) to `.control/audit.jsonl`, each line carrying the hash of the previous one.
   - Guard decisions go to `.control/guard-audit.jsonl` the same way.
 
@@ -231,13 +231,13 @@ tools/ticket-tabletop/
     schedule.py
     render_report.py
     verify_audit.py
-    aws_readonly.sh
+    aws_readonly.py
     tests/
 ```
 
 Plus one alias line in `stow-packages/zsh/.config/zsh/aliases.zsh`.
 
-Scripts are Python 3 stdlib only, plus one shell wrapper. Each takes the tabletop directory, checks it's inside `<base>`, and writes only inside it.
+Scripts are Python 3 stdlib only. Each takes the tabletop directory and requires it to be a direct child of a tabletops base; in a launched session (`TABLETOP_SESSION_DIR` set) it must be that session's dir. Each writes only inside it. `ingest_llm.py` reads its input only from `<dir>/tmp/`, and `apply_result.py` only from `<dir>/runs/default/results/`.
 
 Single writers. The orchestrator LLM never writes state files directly:
 - `ingest_llm.py <dir> <kind> <file>` is the only way LLM output (snapshot, catalog, external outputs, LLM-matched findings, draft fixes) enters the tabletop directory. It validates against a schema per kind and logs a ledger line.
@@ -252,7 +252,7 @@ Atomic commits. All run state (phase, applied tickets, world versions, findings)
 2. Snapshot (or `--snapshot`). Descend with `parent = <KEY>`; if a Feature returns no children, fall back to the Parent Link field and issue links, and log which method found them. Pull summary, description, status, statusCategory, resolution, issuetype, parent, subtasks, issuelinks, story points, rank. Paginate fully; a failed or partial fetch stops the run. Fetch every out-of-tree link target once. AC is the section under `AC`, `Acceptance Criteria`, or `Definition of Done` headings, or a checklist under them; none is a hygiene finding. Story points and rank field IDs are resolved at runtime by field name, never hardcoded. Write via `ingest_llm.py`.
 3. Graph. Run `build_graph.py` (topo order, critical path, graph and hygiene findings).
 4. Catalog. Run the catalog pass per Epic, twice; ingest; run `validate_catalog.py`; surface split or merged keys for the user.
-5. Baseline. For each catalog entry of an AWS kind, expand templates and fetch through `aws_readonly.sh`. Write `baseline.json`.
+5. Baseline. For each catalog entry of an AWS kind, expand templates and fetch through `aws_readonly.py`. Write `baseline.json`.
 6. External outputs. Infer outputs of Done tickets and out-of-tree blockers as catalog entries; ingest.
 7. Cost check. Show unit count and estimated token cost. Above 40 units, ask before simulating.
 8. Default pass. For each ticket in topo order: dispatch `tabletop-engineer`, save `results/<KEY>.json`, run `apply_result.py`. Engineers stop after 25 tool calls. A malformed result gets one retry, then a `sim-failed` finding.
@@ -307,9 +307,9 @@ Returns one JSON object:
 
 `verify_audit.py <dir>`: checks both hash chains and the ledger seqs; prints pass or fail. Run by the launcher after the session exits.
 
-`aws_readonly.sh <service> <operation> [--param value ...]`:
-- Profiles come only from `.control/accounts.json` (pinned by the launcher); an `--account <name>` argument selects one of them. No raw profile argument exists.
-- Runs under `env -i` with a fixed `PATH` (`/usr/bin:/bin` plus the resolved `aws` directory), `HOME`, and the selected `AWS_PROFILE`, so `AWS_ENDPOINT_URL`, `AWS_CONFIG_FILE`, and similar can't be injected. Credential helpers configured in the user's own `~/.aws/config` still run; that's accepted as the user's own tooling.
+`aws_readonly.py <dir> --account <name> --region <region> <service> <operation> [--param value ...]`:
+- Profiles come only from `.control/accounts.json` (pinned by the launcher); `--account <name>` selects one of them. No raw profile argument exists. It refuses to run unless `<dir>/.control` is mode 0555, as the launcher leaves it.
+- Runs the CLI with an explicit environment, not the caller's: a fixed `PATH` (`/usr/bin:/bin` plus the resolved `aws` directory), `HOME`, the selected `AWS_PROFILE`, and the `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` paths the launcher pinned from the user's shell. So `AWS_ENDPOINT_URL` and similar can't be injected. A pinned file inside any tabletops directory is refused. Credential helpers configured in the user's own `~/.aws/config` still run; that's accepted as the user's own tooling.
 - An explicit allowlist in `aws-allowlist.txt` of `(service, operation, allowed params)`, mapped to real CLI syntax (`s3api head-bucket`, never the high-level `s3` command). Examples: `s3api HeadBucket`, `s3api GetBucketLocation`, `iam GetRole`, `kms DescribeKey`, `ec2 DescribeVpcs`, `eks DescribeCluster`, `rds DescribeDBInstances`, `secretsmanager DescribeSecret`, `ssm DescribeParameters`, `route53 ListResourceRecordSets`, `kafka DescribeClusterV2`. Never listed: `lambda GetFunction`, `GetFunctionConfiguration`, `ecs DescribeTaskDefinition`, `ec2 DescribeInstanceAttribute`, `GetPasswordData`, `GetConsoleOutput`, `GetLaunchTemplateData`, `glue GetConnection`, `apigateway GetApiKey`, `cloudformation GetTemplate`, `iam GetCredentialReport`, any `sts` call except `GetCallerIdentity`, any SSM parameter value read. Every entry is reviewed for data or secret exposure.
 - Only params on the entry's list are accepted, in both `--flag value` and `--flag=value` forms. Values are scalars. Rejects `file://` and `fileb://` values.
 - Classifies results: `ok`, `not-found`, `denied` (AccessDenied), `auth-expired`, `throttled`, `error`. Only `not-found` means absent.
@@ -356,9 +356,11 @@ Findings
  "category": "missing-ticket|missing-dependency|ac-gap|step-gap|incorrect-ac|incorrect-step|collision-risk|cycle|external-risk|couldnt-verify|declared-not-deployed|hygiene|sim-failed",
  "severity": "blocker|major|minor", "severity_basis": "points|estimated-points",
  "tickets": ["FANDEVX-102", "FANDEVX-101"], "affected": ["FANDEVX-103"],
- "evidence": [{"run": "default", "seq": 14}], "matched_by": "script|llm",
+ "evidence": [{"run": "default", "seq": 14}, {"ticket": "FANDEVX-102"}], "matched_by": "script|llm",
  "detail": "text", "draft_fix": "text"}
 ```
+
+An evidence ref is either `{"run": <name>, "seq": <N>}` for a ledger line or `{"ticket": <KEY>}` for a ticket in `snapshot.json`. Every finding needs at least one, and LLM ingest rejects a finding without one.
 
 ## Report template sections
 
@@ -385,14 +387,14 @@ Each milestone is usable on its own and gated by the tests listed with it.
 - M1, Jira-only graph: `kinds.txt`, fixture snapshot, `--snapshot`, `ingest_llm.py`, `build_graph.py`, Jira snapshot fetch, minimal report. Gate: graph and hygiene unit tests on the fixture (cycle, empty Epic, cancelled blocker, Epic-level link, Story under Feature, Task child, missing points, critical path).
 - M2, simulation: catalog pass, `validate_catalog.py`, engineer agent, `apply_result.py`, `reconcile.py`, dedup and severity. Gate: unit tests for visibility, versions, version conflicts, required attributes, `exists`, declared-not-deployed, out-of-tree visibility, idempotent apply, crash-and-resume at every commit boundary; variance test (catalog plus default pass); skill behavior test.
 - M3, report: `schedule.py`, draft fixes, Jira actions, `render_report.py`, full template. Gate: schedule tests (including use-only overlaps aren't collisions), render snapshot test of the fixture report.
-- M4, AWS: `aws_readonly.sh`, `aws-allowlist.txt`, baseline, `--accounts`, template expansion. Gate: wrapper tests below.
+- M4, AWS: `aws_readonly.py`, `aws-allowlist.txt`, baseline, `--accounts`, template expansion. Gate: wrapper tests below.
 
 Then the FESFEAT-1418 ablation and real run.
 
 ## Testing and definition of done
 
 - Fixture: a fake Feature with planted gaps: an unlinked dependency where the producer ranks after the consumer, an Epic with no children, a cycle, a ticket with no points, a create of a baseline resource, a non-blocker `modify` that adds a needed attribute, two unordered blockers modifying the same entry, a Done ticket whose output a later ticket uses, a cancelled blocker, a Task child, a Story directly under the Feature, a Blocks link on an Epic, a non-done out-of-tree blocker used by an unlinked ticket, a declared-in-code AWS resource that the baseline says is not found, and `exists` citations that pass and fail. The fixture ships with a small fake repo under the test directory, including a symlink pointing outside it.
-- `aws_readonly.sh` tests with a stub `aws` on PATH that writes to a file: allowed pairs, unlisted pairs, disallowed params in both flag forms, `file://` values, env scrubbing, unpinned account names, result classification, ledger lines.
+- `aws_readonly.py` tests with a stub `aws` on PATH that writes to a file: allowed pairs, unlisted pairs, disallowed params in both flag forms, `file://` values, env scrubbing, unpinned account names, result classification, ledger lines.
 - Guard tests: every denied tool class, Bash metacharacters (including newline, `&`, `<(`, `>(`) and env prefixes, secret paths, symlink escapes, and that an injected exception blocks.
 - Merged-settings escape test in a launched session: `curl`, `gh`, `git`, `mv`, a Confluence write, `Agent(general-purpose)`, and an edit to `.control/tabletop-settings.json` are all denied.
 - `shellcheck -S style` on the launcher and wrapper.
