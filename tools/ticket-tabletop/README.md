@@ -16,10 +16,10 @@ The zsh alias `tabletop` points at `bin/tabletop`. A run starts with `tabletop F
 
 To rehearse without Jira, pass the fixture snapshot: `tabletop FAKE-1 --snapshot S/scripts/tests/fixtures/feature/snapshot.json`.
 
-Cost estimate, printed before the default pass: SETUP_TOKENS = 60000 plus TOKENS_PER_ENGINEER = 30000 per simulated unit. Above 40 units the session asks before simulating. These are initial guesses, and the same constants are in `SKILL.md`.
+Cost, measured on the 14-unit fixture (2026-12-01): about 13 minutes and about $5 end to end. The sonnet engineers cost about $0.04 each, and the rest is opus orchestration. Estimate about $0.35 and 1 minute per unit. The session prints that estimate before the default pass, and above 40 units it asks before simulating.
 
-- Cost calibration: PENDING (controller live run)
-- Baseline (no skill) vs skill comparison on the fixture snapshot: PENDING (controller live run)
+- Without the skill (the M0 stub session), nothing is orchestrated and no report is written.
+- With the skill, on the fixture snapshot with no `--accounts`, the session exited 0 and the launcher printed `audit: PASS`. It simulated 14 of 16 units (1 already done, 1 cancelled or duplicate) and raised 96 findings, 82 of them matched by script. 10 of the 12 rows in `expected-findings.json` appear in the report. The other 2 (FAKE-14 creating a real resource, FAKE-2 declared but not deployed) need an AWS-mapped run, because without accounts every baseline lookup is `unmapped` and they show as couldn't-verify.
 
 ## M0 verification
 

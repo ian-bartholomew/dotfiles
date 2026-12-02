@@ -211,6 +211,18 @@ class ReconcileTests(TabletopTestCase):
         [f] = [f for f in reconcile(self.dir)["findings"] if f["category"] == "couldnt-verify"]
         self.assertEqual((f["rule"], f["tickets"]), ("couldnt-verify", ["FAKE-12", "FAKE-13"]))
 
+    def test_unverified_aws_need_is_couldnt_verify(self):
+        eks = "dev/us-east-1/-/eks-cluster/dev-eks"
+        for result, category in (("unmapped", "couldnt-verify"), ("not-found", "missing-ticket")):
+            with self.subTest(result=result):
+                baseline = read_json(self.dir / "baseline.json")
+                baseline["entries"][self.cid(eks)] = {"result": result, "account": "dev"}
+                atomic_write_json(self.dir / "baseline.json", baseline)
+                hits = [f for f in finalize(self.dir) if f["fingerprint"].split("|")[1] == eks]
+                self.assertEqual([(f["category"], f["tickets"]) for f in hits], [(category, ["FAKE-2"])])
+                if result == "unmapped":
+                    self.assertIn("AWS wasn't checked (unmapped), so it may already exist", hits[0]["detail"])
+
     def test_rollup(self):
         dir = self.fresh("FAKE-1-rollup", overrides={"FAKE-18": self.with_need("FAKE-18", {"catalog_id": "C-007"})})
         [f] = [f for f in finalize(dir) if f["fingerprint"] == f"missing-ticket|{SSM_KEY}|-"]

@@ -192,6 +192,12 @@ def _resolve(dir: Path, state: dict) -> tuple:
                 unresolved.setdefault(cid, []).append({"ticket": t, "required_attrs": required,
                                                        "reason": n["reason"]})
                 continue
+            result = w.baseline.get("entries", {}).get(cid, {}).get("result")
+            if w.is_aws(cid) and result in UNVERIFIED_RESULTS:
+                findings.append(w.finding("couldnt-verify", "couldnt-verify", [t],
+                                          f"{t} needs {key}, and AWS wasn't checked ({result}), so it may "
+                                          "already exist", cid, evidence=ev, matched_by=by))
+                continue
             declared = any(v.get("source") == "declared-in-code" for v in w.state["versions"].get(cid, []))
             why = ("which is declared in code but not found in AWS, and no simulated ticket creates it" if declared
                    else "and no ticket, real resource, declaration or external output provides it")

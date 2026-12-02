@@ -284,6 +284,29 @@ class RenderFixtureTests(TabletopTestCase):
         self.assertEqual(r.returncode, 2)
 
 
+    def test_findings_index(self):
+        state = load_state(self.dir)
+        state["findings"][0]["detail"] = "line one\n\tline two " + "x" * 300
+        atomic_write_json(self.dir / "state.json", state)
+        before = (self.dir / "state.json").read_bytes()
+        r = subprocess.run([sys.executable, str(SCRIPT), str(self.dir), "--findings-index"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = r.stdout.rstrip("\n").split("\n")
+        self.assertEqual(lines[:5], [f"# status\t{state.get('status', '-')}", f"# phase\t{state['phase']}",
+                                     f"# created_at\t{state.get('created_at', '-')}",
+                                     "# applied\t" + ",".join(sorted(state["applied"], key=lambda k: int(k[5:]))),
+                                     "# jira_actions\tyes"])
+        rows = [ln.split("\t") for ln in lines[5:]]
+        self.assertEqual(len(rows), len(state["findings"]))
+        f = state["findings"][0]
+        self.assertEqual(rows[0][:4], [f["id"], f["category"], f["severity"], ",".join(f["tickets"])])
+        self.assertTrue(rows[0][4].startswith("line one line two x"))
+        self.assertEqual(len(rows[0][4]), 160)
+        self.assertTrue(all(len(row) == 5 for row in rows))
+        self.assertEqual((self.dir / "state.json").read_bytes(), before)
+
+
 class RenderMinimalTests(TabletopTestCase):
     def setUp(self):
         super().setUp()

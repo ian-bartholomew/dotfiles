@@ -12,7 +12,8 @@ from verify_audit import PLACEHOLDER
 
 SKILL = Path(__file__).resolve().parent.parent
 TEMPLATE = SKILL / "templates" / "report.md"
-USAGE = "usage: render_report.py <dir> [--mark-complete]"
+USAGE = "usage: render_report.py <dir> [--mark-complete | --findings-index]"
+INDEX_DETAIL = 160
 AUDIT_LIMIT = 200
 MERGED = "audit-merged.jsonl"
 HEADINGS = ["# Tabletop report", "## Summary", "## Jira actions", "## Missing tickets", "## Missing dependencies",
@@ -622,10 +623,25 @@ def render(dir: Path, base: Path) -> str:
     return _build(dir, base)[0]
 
 
+def findings_index(state: dict) -> str:
+    applied = ",".join(sorted(state.get("applied") or {}, key=_natural))
+    lines = [f"# status\t{state.get('status', '-')}", f"# phase\t{state.get('phase', '-')}",
+             f"# created_at\t{state.get('created_at', '-')}",
+             f"# applied\t{applied or '-'}", f"# jira_actions\t{'yes' if 'jira_actions' in state else 'no'}"]
+    for f in state.get("findings") or []:
+        detail = " ".join(str(f.get("detail") or "").split())[:INDEX_DETAIL]
+        lines.append("\t".join([f.get("id") or "-", f.get("category") or "-", f.get("severity") or "-",
+                                 ",".join(f.get("tickets") or []) or "-", detail]))
+    return "\n".join(lines)
+
+
 def main(argv: list) -> None:
-    if not (len(argv) == 1 or (len(argv) == 2 and argv[1] == "--mark-complete")):
+    if not (len(argv) == 1 or (len(argv) == 2 and argv[1] in ("--mark-complete", "--findings-index"))):
         raise TabletopError(USAGE)
     dir = resolve_dir(argv[0])
+    if argv[1:] == ["--findings-index"]:
+        print(findings_index(load_state(dir)))
+        return
     report = dir / "report.md"
     if len(argv) == 2:
         if not report.exists():
