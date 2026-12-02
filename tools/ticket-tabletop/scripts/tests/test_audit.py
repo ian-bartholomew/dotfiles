@@ -262,6 +262,19 @@ class AuditTests(TabletopTestCase):
     def test_stamp_missing_report_exits_2(self):
         r = subprocess.run([sys.executable, str(VERIFY), str(self.dir), "--stamp"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
+        self.assertEqual(r.stdout.strip(), "audit: PASS")
+        self.assertIn("report.md is missing", r.stderr)
+        self.assertFalse((self.dir / "report.md").exists())
+
+    def test_stamp_missing_report_keeps_fail_verdict(self):
+        chain_append(self.control / "guard-audit.jsonl", allow("Write", path=str(self.dir / "state.json")))
+        plain = subprocess.run([sys.executable, str(VERIFY), str(self.dir)], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, str(VERIFY), str(self.dir), "--stamp"], capture_output=True, text=True)
+        self.assertEqual(plain.stdout.strip(), "audit: FAIL 1 mutating call(s) were allowed")
+        self.assertEqual(r.stdout.strip(), "audit: FAIL 1 mutating call(s) were allowed")
+        self.assertEqual(r.returncode, plain.returncode)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("report.md is missing", r.stderr)
         self.assertFalse((self.dir / "report.md").exists())
 
     def test_stamp_without_exactly_one_line_marks_invalid(self):

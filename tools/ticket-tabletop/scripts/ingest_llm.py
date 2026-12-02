@@ -17,7 +17,8 @@ FINDING_ID_RE = re.compile(r"^F-[0-9]+$")
 ENTRY_ID_RE = re.compile(r"^E-[0-9]+$")
 CATALOG_ID_RE = re.compile(r"^C-[0-9]+$")
 RUN_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})?$")
+ISO_RE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,6}))?"
+                    r"(Z|[+-][0-9]{2}:?[0-9]{2})?")
 METHODS = {"parent", "parent-link", "issue-links"}
 STATUS_CATEGORIES = {"new", "indeterminate", "done"}
 BASES = {"summary", "ac", "code"}
@@ -43,10 +44,17 @@ def _is_key(v) -> bool:
 
 
 def _is_iso(v) -> bool:
-    if not ISO_RE.fullmatch(v):
+    m = ISO_RE.fullmatch(v)
+    if not m:
         return False
+    base, frac, zone = m.groups()
+    # Python 3.9's fromisoformat needs 3 or 6 fraction digits and a +HH:MM offset; Jira sends .000+0000.
+    if zone == "Z":
+        zone = "+00:00"
+    elif zone and ":" not in zone:
+        zone = f"{zone[:3]}:{zone[3:]}"
     try:
-        datetime.fromisoformat(v[:-1] + "+00:00" if v.endswith("Z") else v)
+        datetime.fromisoformat(base + (f".{frac.ljust(6, '0')}" if frac else "") + (zone or ""))
     except ValueError:
         return False
     return True

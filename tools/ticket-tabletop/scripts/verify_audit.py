@@ -185,12 +185,17 @@ def main(argv: list) -> None:
     result = verify(dir)
     ok = result["ok"]
     reason = None if ok else failure_reason(result)
-    if stamp:
-        problem = stamp_report(dir / "report.md", "Audit: verified" if ok else f"Audit: AUDIT INVALID ({reason})")
+    report = dir / "report.md"
+    missing = stamp and not report.exists()
+    if stamp and not missing:
+        problem = stamp_report(report, "Audit: verified" if ok else f"Audit: AUDIT INVALID ({reason})")
         if problem:
             ok, reason = False, reason or problem
-    print("audit: PASS" if ok else f"audit: FAIL {reason}")
-    sys.exit(0 if ok else 1)
+    print("audit: PASS" if ok else f"audit: FAIL {reason}", flush=True)
+    if missing:
+        print(f"tabletop: {report} is missing, nothing stamped", file=sys.stderr)
+    # A missing report never hides a FAIL; a PASS with no report to stamp still isn't a clean run.
+    sys.exit(1 if not ok else 2 if missing else 0)
 
 
 if __name__ == "__main__":

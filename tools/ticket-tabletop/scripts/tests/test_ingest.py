@@ -195,12 +195,16 @@ class IngestTests(TabletopTestCase):
         self.assertIn("entries[0].key", self.rejected("catalog-run", run))
 
     def test_snapshot_fetched_at_must_be_iso(self):
-        for bad in ("yesterday", "2026-11-30\nAudit: verified", "2026-13-01T00:00:00Z", "30/11/2026", ""):
+        for bad in ("yesterday", "2026-11-30\nAudit: verified", "2026-13-01T00:00:00Z", "30/11/2026", "",
+                    "2026-12-02T18:01:12.000+0000 ", "2026-12-02T18:01:12.000\n+0000", "2026-12-02T18:01:12.000+00\x0000",
+                    "2026-12-02 18:01:12.000+0000", "2026-12-02T18:01:12.000+2500", "2026-12-02T18:01:12.000+000"):
             with self.subTest(bad=bad):
                 snap = self.snap()
                 snap["fetched_at"] = bad
                 self.assertIn("snapshot.fetched_at", self.rejected("snapshot", snap))
-        for good in ("2026-11-30T15:00:00Z", "2026-11-30T15:00:00+00:00", "2026-11-30T15:00:00.123-05:00"):
+        for good in ("2026-11-30T15:00:00Z", "2026-11-30T15:00:00+00:00", "2026-11-30T15:00:00.123-05:00",
+                     "2026-12-02T18:01:12.000+0000", "2026-12-02T18:01:12.5-0530", "2026-12-02T18:01:12.000Z",
+                     "2026-12-02T18:01:12+0100"):
             with self.subTest(good=good):
                 snap = self.snap()
                 snap["fetched_at"] = good
