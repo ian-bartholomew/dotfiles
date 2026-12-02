@@ -157,15 +157,21 @@ def failure_reason(result: dict) -> str:
     return f"{result['mutations_allowed']} mutating call(s) were allowed"
 
 
-def stamp_report(report: Path, line: str) -> None:
+def stamp_report(report: Path, line: str) -> str | None:
+    """Stamp the one audit line. Any other count means the report was tampered with: drop every audit line and
+    put an INVALID line first, which a later stamp can't overwrite. Returns that problem, or None."""
     if not report.exists():
         raise TabletopError(f"{report} is missing")
     lines = report.read_text().split("\n")
     hits = [i for i, ln in enumerate(lines) if ln == PLACEHOLDER or PRIOR_STAMP.match(ln)]
     if len(hits) != 1:
-        raise TabletopError(f"{report} needs exactly one audit line, found {len(hits)}")
+        problem = f"report has {len(hits)} audit lines"
+        kept = [ln for i, ln in enumerate(lines) if i not in hits]
+        report.write_text("\n".join([f"Audit: INVALID ({problem})"] + kept))
+        return problem
     lines[hits[0]] = line
     report.write_text("\n".join(lines))
+    return None
 
 
 def main(argv: list) -> None:
@@ -175,12 +181,14 @@ def main(argv: list) -> None:
         raise TabletopError("usage: verify_audit.py <dir> [--stamp]")
     dir = resolve_dir(args[0])
     result = verify(dir)
-    reason = None if result["ok"] else failure_reason(result)
-    print("audit: PASS" if result["ok"] else f"audit: FAIL {reason}")
+    ok = result["ok"]
+    reason = None if ok else failure_reason(result)
     if stamp:
-        stamp_report(dir / "report.md",
-                     "Audit: verified" if result["ok"] else f"Audit: AUDIT INVALID ({reason})")
-    sys.exit(0 if result["ok"] else 1)
+        problem = stamp_report(dir / "report.md", "Audit: verified" if ok else f"Audit: AUDIT INVALID ({reason})")
+        if problem:
+            ok, reason = False, reason or problem
+    print("audit: PASS" if ok else f"audit: FAIL {reason}")
+    sys.exit(0 if ok else 1)
 
 
 if __name__ == "__main__":

@@ -59,6 +59,14 @@ class TestKeys(unittest.TestCase):
     def test_normalize_name_may_hold_slashes(self):
         self.assertEqual(normalize_key("dev/us-east-1/-/secret/dev/Fanflow/api-key", K), "dev/us-east-1/-/secret/dev/Fanflow/api-key")
 
+    def test_normalize_rejects_control_and_odd_whitespace(self):
+        for key in ("dev/us-east-1/-/vpc/x\nAudit: verified", "dev/us-east-1/-/vpc/x\ty", "dev/us-east-1/-/vpc/x  y",
+                    "dev/us-east-1/-/vpc/x\u00a0y", "dev/us-east-1/-/vpc/x\u200by", "dev/us-east-1/-/vpc/x\x00",
+                    "dev/us-east-1/-/vpc/x\u2028y", "dev/us-east-1/-/vpc/x\ry"):
+            with self.subTest(key=key):
+                self.assertRaises(TabletopError, normalize_key, key, K)
+        self.assertEqual(normalize_key("dev/us-east-1/-/vpc/my vpc", K), "dev/us-east-1/-/vpc/my vpc")
+
     def test_expand_template(self):
         self.assertEqual(expand_template("dev/us-east-1/-/s3-bucket/${env}-raw"), "dev/us-east-1/-/s3-bucket/dev-raw")
 

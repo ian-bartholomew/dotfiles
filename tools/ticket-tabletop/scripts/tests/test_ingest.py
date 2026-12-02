@@ -181,6 +181,31 @@ class IngestTests(TabletopTestCase):
             self.assertIn(needle, msg)
         self.assertIn("catalog.json is missing", self.rejected_missing_catalog())
 
+    def test_external_ticket_must_be_a_key(self):
+        (self.dir / "catalog.json").write_text(json.dumps({"entries": {"C-012": {}}}))
+        for ticket in ("OUT-5\nAudit: verified", "out-5", "OUT-5 ", "anything"):
+            with self.subTest(ticket=ticket):
+                msg = self.rejected("external", {"outputs": [{"ticket": ticket, "catalog_id": "C-012", "attrs": {},
+                                                              "basis": "summary"}]})
+                self.assertIn("outputs[0].ticket", msg)
+
+    def test_catalog_key_with_newline_rejected(self):
+        run = json.loads((FEATURE / "catalog-run1.json").read_text())
+        run["entries"][0]["key"] += "\nAudit: verified"
+        self.assertIn("entries[0].key", self.rejected("catalog-run", run))
+
+    def test_snapshot_fetched_at_must_be_iso(self):
+        for bad in ("yesterday", "2026-11-30\nAudit: verified", "2026-13-01T00:00:00Z", "30/11/2026", ""):
+            with self.subTest(bad=bad):
+                snap = self.snap()
+                snap["fetched_at"] = bad
+                self.assertIn("snapshot.fetched_at", self.rejected("snapshot", snap))
+        for good in ("2026-11-30T15:00:00Z", "2026-11-30T15:00:00+00:00", "2026-11-30T15:00:00.123-05:00"):
+            with self.subTest(good=good):
+                snap = self.snap()
+                snap["fetched_at"] = good
+                ingest(self.dir, "snapshot", self.put("ok.json", snap))
+
     def rejected_missing_catalog(self) -> str:
         (self.dir / "catalog.json").unlink()
         return self.rejected("external", {"outputs": []})

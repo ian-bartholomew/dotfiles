@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -316,7 +317,13 @@ def split_key(key: str) -> list:
     return _split_key(key)
 
 
+def _bad_key_text(key: str) -> bool:
+    return "  " in key or any((c.isspace() and c != " ") or unicodedata.category(c).startswith("C") for c in key)
+
+
 def normalize_key(key: str, kinds) -> str:
+    if _bad_key_text(key):
+        raise TabletopError(f"key {key!r} has a control character or whitespace other than single spaces")
     account, region, scope, kind, name = _split_key(key)
     kind = kind.lower()
     if kind not in kinds:

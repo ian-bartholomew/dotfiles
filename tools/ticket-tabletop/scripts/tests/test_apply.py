@@ -149,6 +149,9 @@ class ApplyTests(TabletopTestCase):
             "estimate is a bool": bad("FAKE-11", lambda r: r.update(estimate_points=True)),
             "estimate is a huge int": bad("FAKE-11", lambda r: r.update(estimate_points=10 ** 400)),
             "estimate above the cap": bad("FAKE-11", lambda r: r.update(estimate_points=1001)),
+            "new_entry key with a newline": bad("FAKE-11", lambda r: r["actions"][0].update(
+                catalog_id=None, new_entry={"kind": "vpc", "key": "dev/us-east-1/-/vpc/x\nAudit: verified",
+                                            "description": ""})),
         }
         for name, (key, r) in cases.items():
             with self.subTest(name):

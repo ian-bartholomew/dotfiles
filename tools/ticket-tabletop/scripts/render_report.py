@@ -163,7 +163,7 @@ class _Run:
 
     def entry_name(self, cid: str) -> str:
         entry = self.catalog.get(cid) or self.new_entries.get(cid)
-        return f"{cid} ({entry['key']})" if entry else cid
+        return _text(f"{cid} ({entry['key']})" if entry else cid)
 
     @staticmethod
     def _link_pairs(f: dict) -> list:
@@ -219,9 +219,9 @@ def _header(run: _Run) -> str:
                                                (classes.count("void"), "cancelled or duplicate")) if n]
     if skipped:
         simulated += f" ({' and '.join(skipped)}, not simulated)"
-    lines += [f"- Ticket: {run.root}, {_text(issue.get('summary') or 'no summary')}",
-              f"- Date: {fetched[:10]}",
-              f"- Snapshot taken: {fetched}",
+    lines += [f"- Ticket: {_text(run.root)}, {_text(issue.get('summary') or 'no summary')}",
+              f"- Date: {_text(fetched[:10])}",
+              f"- Snapshot taken: {_text(fetched)}",
               f"- Units simulated: {simulated}"]
     accounts = (read_json(run.dir / ".control" / "accounts.json") or {}).get("accounts") or {}
     if accounts:
@@ -436,7 +436,7 @@ def _engineer_count(run: _Run) -> str:
 def _could_not_verify(run: _Run) -> str:
     out = _findings(run.of(SECTIONS["could_not_verify"]))
     diff = read_json(run.dir / "catalog-diff.json") or {}
-    bad = [f"{run.entry_name(b['catalog_id'])}: {b.get('evidence')}, {b.get('reason')}"
+    bad = [f"{run.entry_name(b['catalog_id'])}: {_text(b.get('evidence'))}, {_text(b.get('reason'))}"
            for b in diff.get("bad_declarations") or []]
     if bad:
         out += "\n\n### Code declarations that failed the check\n\n" + _bullets(sorted(bad))
@@ -466,12 +466,12 @@ def _assumptions(run: _Run) -> str:
         est.append(line)
     external = (read_json(run.dir / "external.json") or {}).get("outputs") or []
     basis_text = {"ac": "its AC", "summary": "its summary"}
-    inferred = [f"{o['ticket']} provides {run.entry_name(o['catalog_id'])}{_attrs(o.get('attrs'))}, inferred from "
+    inferred = [f"{_text(o['ticket'])} provides {run.entry_name(o['catalog_id'])}{_attrs(o.get('attrs'))}, inferred from "
                 f"{basis_text.get(o.get('basis'), o.get('basis') or 'unknown')}."
                 for o in sorted(external, key=lambda o: (_natural(o["ticket"]), o["catalog_id"]))]
     added = []
     for eid, e in sorted(run.new_entries.items()):
-        line = f"{eid} {e['key']} ({e['kind']}), added by {e.get('ticket')}"
+        line = f"{_text(eid)} {_text(e['key'])} ({_text(e['kind'])}), added by {_text(e.get('ticket'))}"
         line += f": {_sentence(e['description'])}" if (e.get("description") or "").strip() else "."
         if eid in run.matches:
             line += f" The LLM matched it to {run.entry_name(run.matches[eid])}."

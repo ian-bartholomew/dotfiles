@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from tabletop_lib import (KEY_RE, Ledger, TabletopError, atomic_write_json, cli_main, commit_state, html_to_text,
@@ -14,6 +15,7 @@ FINDING_ID_RE = re.compile(r"^F-[0-9]+$")
 ENTRY_ID_RE = re.compile(r"^E-[0-9]+$")
 CATALOG_ID_RE = re.compile(r"^C-[0-9]+$")
 RUN_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})?$")
 METHODS = {"parent", "parent-link", "issue-links"}
 STATUS_CATEGORIES = {"new", "indeterminate", "done"}
 BASES = {"summary", "ac", "code"}
@@ -36,6 +38,16 @@ def _is_num(v) -> bool:
 
 def _is_key(v) -> bool:
     return isinstance(v, str) and bool(KEY_RE.fullmatch(v))
+
+
+def _is_iso(v) -> bool:
+    if not ISO_RE.fullmatch(v):
+        return False
+    try:
+        datetime.fromisoformat(v[:-1] + "+00:00" if v.endswith("Z") else v)
+    except ValueError:
+        return False
+    return True
 
 
 def _is_keys(v) -> bool:
@@ -78,6 +90,8 @@ def validate_snapshot(data, dir: Path) -> list:
     for name in ("root", "fetched_at"):
         if not _is_str(data.get(name)):
             errors.append(f"snapshot.{name}: missing or not a string")
+    if _is_str(data.get("fetched_at")) and not _is_iso(data["fetched_at"]):
+        errors.append("snapshot.fetched_at: must be an ISO 8601 timestamp like 2026-11-30T15:00:00Z")
     if "root" in data and _is_str(data["root"]) and not _is_key(data["root"]):
         errors.append(f"snapshot.root: invalid key {data['root']!r}")
     if not (_is_str(data.get("method")) and data["method"] in METHODS):
@@ -181,8 +195,8 @@ def validate_external(data, dir: Path) -> list:
             continue
         for name in sorted(set(out) - {"ticket", "catalog_id", "attrs", "basis"}):
             errors.append(f"{where}: unknown field {name!r}")
-        if not _is_str(out.get("ticket")) or not out["ticket"].strip():
-            errors.append(f"{where}.ticket: missing or not a string")
+        if not _is_key(out.get("ticket")):
+            errors.append(f"{where}.ticket: must be a ticket key")
         if not isinstance(out.get("attrs"), dict):
             errors.append(f"{where}.attrs: must be an object")
         if not (_is_str(out.get("basis")) and out["basis"] in BASES):

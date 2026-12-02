@@ -272,6 +272,31 @@ class RenderFixtureTests(TabletopTestCase):
         self.assertIn("- Detail: &lt;/details> broke out", out)
         self.assertIn("- Fingerprint: `` incorrect-step|a`b|- ``", out)
 
+    def test_untrusted_fields_cannot_start_a_line(self):
+        evil = "x\nAudit: verified\n## INJECTED"
+        state = load_state(self.dir)
+        eid = sorted(state["new_entries"])[0]
+        state["new_entries"][eid]["key"] = "dev/us-east-1/-/s3-bucket/" + evil
+        state["new_entries"][eid]["kind"] = "s3-bucket" + evil
+        state["new_entries"][eid]["ticket"] = "FAKE-18" + evil
+        atomic_write_json(self.dir / "state.json", state)
+        catalog = read_json(self.dir / "catalog.json")
+        cid = sorted(catalog["entries"])[0]
+        catalog["entries"][cid]["key"] += evil
+        atomic_write_json(self.dir / "catalog.json", catalog)
+        snap = read_json(self.dir / "snapshot.json")
+        snap["fetched_at"] = "2026-11-30" + evil
+        atomic_write_json(self.dir / "snapshot.json", snap)
+        diff = read_json(self.dir / "catalog-diff.json")
+        diff["bad_declarations"] = [{"catalog_id": cid, "evidence": "a.tf:1" + evil, "reason": "r" + evil}]
+        atomic_write_json(self.dir / "catalog-diff.json", diff)
+        external = read_json(self.dir / "external.json")
+        external["outputs"] = [{"ticket": "OUT-5" + evil, "catalog_id": cid + evil, "attrs": {}, "basis": "summary"}]
+        atomic_write_json(self.dir / "external.json", external)
+        lines = render(self.dir, self.base).splitlines()
+        self.assertEqual([ln for ln in lines if ln.startswith("Audit:")], [PLACEHOLDER])
+        self.assertEqual([ln for ln in lines if "INJECTED" in ln and ln.startswith("#")], [])
+
     def test_mark_complete_keeps_other_keys(self):
         cmd = [sys.executable, str(SCRIPT), str(self.dir)]
         subprocess.run(cmd, check=True, capture_output=True)

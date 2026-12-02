@@ -105,7 +105,7 @@ Done when `<dir>/external.json` exists. For each key in `graph.external` (done u
 {"outputs": [{"ticket": "OUT-5", "catalog_id": "C-006", "attrs": {}, "basis": "summary"}]}
 ```
 
-`catalog_id` must be in `catalog.json`. `basis` is `summary`, `ac` or `code`.
+`ticket` is a Jira key and `catalog_id` must be in `catalog.json`. `basis` is `summary`, `ac` or `code`.
 
 ### 6. Cost check
 

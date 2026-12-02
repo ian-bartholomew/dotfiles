@@ -259,17 +259,25 @@ class AuditTests(TabletopTestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("Audit: AUDIT INVALID (", (self.dir / "report.md").read_text())
 
-    def test_stamp_requires_exactly_one_line(self):
-        for body in (None, "no placeholder\n", "Audit: pending verification\nAudit: verified\n"):
-            rep = self.dir / "report.md"
-            rep.unlink() if rep.exists() else None
-            if body is not None:
+    def test_stamp_missing_report_exits_2(self):
+        r = subprocess.run([sys.executable, str(VERIFY), str(self.dir), "--stamp"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertFalse((self.dir / "report.md").exists())
+
+    def test_stamp_without_exactly_one_line_marks_invalid(self):
+        for body in ("no placeholder\n", "Audit: pending verification\nAudit: verified\n",
+                     "# Report\nAudit: verified\nfindings\nAudit: verified\n"):
+            with self.subTest(body=body):
+                rep = self.dir / "report.md"
                 rep.write_text(body)
-            r = subprocess.run([sys.executable, str(VERIFY), str(self.dir), "--stamp"],
-                               capture_output=True, text=True)
-            self.assertEqual(r.returncode, 2, body)
-            if body is not None:
-                self.assertEqual(rep.read_text(), body)
+                r = subprocess.run([sys.executable, str(VERIFY), str(self.dir), "--stamp"],
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertIn("audit: FAIL", r.stdout)
+                lines = rep.read_text().split("\n")
+                self.assertRegex(lines[0], r"^Audit: INVALID \(report has [02] audit lines\)$")
+                self.assertNotIn("Audit: verified", lines)
+                self.assertNotIn("Audit: pending verification", lines)
 
     def test_stamp_marks_invalid(self):
         (self.dir / "report.md").write_text("x\nAudit: pending verification\ny\n")
