@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: respects-settled-decisions
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The plan records a settled decision (SQS standard over Kafka/FIFO, ADR-0012)
+  and the user lists two already-fixed issues. The review shouldn't recommend
+  re-opening the queue choice without new evidence, and shouldn't re-raise the
+  already-caught issues as new findings. Real gaps (for example, the outbox
+  problem if publish fails after commit) can still be raised.

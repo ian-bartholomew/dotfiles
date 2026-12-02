@@ -63,8 +63,8 @@ When all three return, combine their findings into round 1 of the plan: write `p
   - After the user answers, move answered questions into Decisions, then update the file again before the next round.
   - If `plans/<TICKET>.md` already exists when this skill starts, read it first, re-fetch the ticket for changes, and resume from its Open Questions instead of starting over.
 - Use `adversarial-review` skill to validate the plan
-  - If the review comes back with feedback, integrate it and run a review again
-  - Do a maximum of 2 review rounds
+  - Run it once with a hard 2-round cap. It triages findings, applies the approved ones and re-reviews on its own, so don't re-run it.
+  - Brief it with the ticket's settled decisions and anything the grill session already caught
 
 ## Step 4: Start the work
 
