@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import fnmatch
 import json
 import os
 import re
@@ -11,17 +10,31 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+_SCRIPTS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "scripts")
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
+try:
+    import tabletop_lib as _lib
+except Exception as e:  # load_guard_config re-raises, so a missing library fails closed
+    _lib, _IMPORT_ERROR = None, e
+
 BUILTIN_TOOLS = {"Read", "Grep", "Glob", "Write", "Edit", "Bash", "Agent", "AskUserQuestion", "ToolSearch"}
 READ_TOOLS = {"Read", "Grep", "Glob"}
 WRITE_TOOLS = {"Write", "Edit"}
 BASH_FORBIDDEN = set("\n\r&;|$`<>")
 RULE_RE = re.compile(r"^(\w+)\((.*)\)$", re.DOTALL)
+AGENT_KEYS = {"subagent_type", "prompt", "description"}
+CODE_GLOB_RE = re.compile(r"^(\*\*/)?\*\.(tf|hcl|py|go|ts|js|java|kt|sh|md|yaml|yml)$")
+SESSION_WRITE_DIRS = ("tmp", os.path.join("runs", "default", "results"))
+ENGINEER_READ_DIR = os.path.join("runs", "default", "briefs")
 
 
 @dataclass
 class GuardConfig:
     read_roots: list = field(default_factory=list)
     write_roots: list = field(default_factory=list)
+    append_files: list = field(default_factory=list)
     control_dir: str = ""
     bash_prefixes: list = field(default_factory=list)
     mcp_allowed: set = field(default_factory=set)
@@ -45,9 +58,11 @@ def _rule_root(inner: str):
 
 
 def load_guard_config(settings_path: Path) -> GuardConfig:
+    if _lib is None:
+        raise _IMPORT_ERROR
     settings_path = Path(settings_path)
     perms = json.loads(settings_path.read_text()).get("permissions", {})
-    cfg = GuardConfig(control_dir=_real(str(settings_path.parent)))
+    cfg = GuardConfig(control_dir=_real(str(settings_path.parent)), secret_globs=list(_lib.SECRET_GLOBS))
     for rule in perms.get("allow", []):
         m = RULE_RE.match(rule)
         if not m:
@@ -59,7 +74,12 @@ def load_guard_config(settings_path: Path) -> GuardConfig:
             root = _rule_root(inner)
             if root is None:
                 continue
-            target = cfg.read_roots if kind == "Read" else cfg.write_roots
+            if kind == "Read":
+                target = cfg.read_roots
+            elif inner.endswith("*"):
+                target = cfg.write_roots
+            else:
+                target = cfg.append_files
             if root not in target:
                 target.append(root)
         elif kind == "Bash":
@@ -92,17 +112,19 @@ def _under(path: str, root: str) -> bool:
 
 
 def _glob_match(value: str, globs: list) -> bool:
-    value = _cf(value)
-    for g in globs:
-        g = _cf(g)
-        short = g[3:] if g.startswith("**/") else g
-        if fnmatch.fnmatch(value, g) or fnmatch.fnmatch(os.path.basename(value), short):
-            return True
-    return False
+    return _lib.glob_match(value, globs)
 
 
 def _is_secret(paths: list, globs: list) -> bool:
-    return any(_glob_match(p, globs) for p in paths)
+    return _lib.is_secret_path(paths, globs)
+
+
+def _has_control_segment(*paths) -> bool:
+    return any(".control" in _cf(p).split(os.sep) for p in paths)
+
+
+def _run_dir(cfg: GuardConfig) -> str:
+    return os.path.dirname(cfg.control_dir)
 
 
 def _expand(raw: str, cwd):
@@ -123,8 +145,8 @@ def _check_path(raw, roots: list, cfg: GuardConfig, cwd) -> tuple:
     real = os.path.realpath(expanded)
     if not any(_under(real, r) for r in roots):
         return False, f"path outside allowed roots: {real}"
-    if _under(real, cfg.control_dir):
-        return False, "control directory is off limits"
+    if _under(real, cfg.control_dir) or _has_control_segment(raw, expanded, real):
+        return False, "control directories are off limits"
     if any(_under(real, r) for r in cfg.denied_roots):
         return False, f"denied path: {real}"
     if _is_secret([raw, expanded, real], cfg.secret_globs):
@@ -141,6 +163,49 @@ def _bad_glob(value, cfg: GuardConfig) -> bool:
     if ".control" in segments:
         return True
     return _glob_match(value, cfg.secret_globs) or _glob_match(segments[-1], cfg.secret_globs)
+
+
+def _append_only(tool_name: str, tool_input: dict) -> tuple:
+    if tool_name != "Edit":
+        return False, "the project log is append-only: use Edit"
+    old, new = tool_input.get("old_string"), tool_input.get("new_string")
+    if tool_input.get("replace_all") or not isinstance(old, str) or not old or not isinstance(new, str) \
+            or not new.startswith(old):
+        return False, "the project log is append-only: new_string must start with old_string"
+    return True, "ok"
+
+
+def _check_write(tool_name: str, tool_input: dict, cfg: GuardConfig, cwd) -> tuple:
+    ok, real = _check_path(tool_input.get("file_path"), cfg.write_roots + cfg.append_files, cfg, cwd)
+    if not ok:
+        return False, real
+    if any(_cf(real) == _cf(f) for f in cfg.append_files):
+        return _append_only(tool_name, tool_input)
+    run_dir = _run_dir(cfg)
+    if not any(_under(real, os.path.join(run_dir, d)) for d in SESSION_WRITE_DIRS):
+        return False, "writes are limited to tmp/ and runs/default/results/ in the run dir"
+    if _protected_config(real, cfg):
+        return False, "session config files are protected"
+    return True, "ok"
+
+
+def _engineer_may_read(real: str, cfg: GuardConfig) -> bool:
+    """Engineers see only briefs among tabletop files, so they can't read other tickets' results or state."""
+    run_dir = _run_dir(cfg)
+    if not _under(real, os.path.dirname(run_dir)):
+        return True
+    return _under(real, os.path.join(run_dir, ENGINEER_READ_DIR))
+
+
+def _directory_grep(tool_input: dict) -> tuple:
+    if tool_input.get("output_mode") != "files_with_matches":
+        return False, "directory search needs output_mode files_with_matches: use Read on files"
+    if "type" in tool_input:
+        return False, "directory search can't use type: use a code-file glob such as **/*.tf"
+    glob_value = tool_input.get("glob")
+    if not isinstance(glob_value, str) or not CODE_GLOB_RE.fullmatch(glob_value):
+        return False, "directory search needs a code-file glob such as **/*.tf"
+    return True, "ok"
 
 
 def _protected_config(real: str, cfg: GuardConfig) -> bool:
@@ -161,6 +226,8 @@ def decide(tool_name: str, tool_input: dict, cfg: GuardConfig, agent_id=None, pr
     if tool_name in READ_TOOLS:
         if tool_name == "Read":
             ok, real = _check_path(tool_input.get("file_path"), cfg.read_roots, cfg, cwd)
+            if ok and agent_id and not _engineer_may_read(real, cfg):
+                return False, "engineers may read only their brief in the run dir"
             return (ok, "ok") if ok else (False, real)
         raw = tool_input.get("path") or cwd
         glob_value = tool_input.get("pattern") if tool_name == "Glob" else tool_input.get("glob")
@@ -169,20 +236,16 @@ def decide(tool_name: str, tool_input: dict, cfg: GuardConfig, agent_id=None, pr
         ok, real = _check_path(raw, cfg.read_roots, cfg, cwd)
         if not ok:
             return False, real
+        if agent_id and (not _engineer_may_read(real, cfg) or _under(os.path.dirname(_run_dir(cfg)), real)):
+            return False, "engineers may read only their brief in the run dir"
         if _under(cfg.control_dir, real):
             return False, "search would reach the control directory"
-        if (tool_name == "Grep" and tool_input.get("output_mode") == "content"
-                and os.path.isdir(real)):
-            return False, "content search of a directory: use Read on files"
+        if tool_name == "Grep" and not os.path.isfile(real):
+            return _directory_grep(tool_input)
         return True, "ok"
 
     if tool_name in WRITE_TOOLS:
-        ok, real = _check_path(tool_input.get("file_path"), cfg.write_roots, cfg, cwd)
-        if not ok:
-            return False, real
-        if _protected_config(real, cfg):
-            return False, "session config files are protected"
-        return True, "ok"
+        return _check_write(tool_name, tool_input, cfg, cwd)
 
     if tool_name == "Bash":
         command = tool_input.get("command")
@@ -198,6 +261,8 @@ def decide(tool_name: str, tool_input: dict, cfg: GuardConfig, agent_id=None, pr
         return True, "ok"
 
     if tool_name == "Agent":
+        if not set(tool_input) <= AGENT_KEYS:
+            return False, f"agent inputs not allowed: {sorted(set(tool_input) - AGENT_KEYS)}"
         if tool_input.get("subagent_type") in cfg.agent_types:
             return True, "ok"
         return False, "subagent type not allowed"
@@ -218,11 +283,9 @@ def _prior_calls(audit: Path, agent_id) -> int:
 
 
 def run(settings: Path, stdin_text: str) -> tuple:
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "scripts"))
-    from tabletop_audit import summarize
-    from tabletop_lib import chain_append
-
     cfg = load_guard_config(settings)
+    from tabletop_audit import summarize
+
     event = json.loads(stdin_text)
     tool = event["tool_name"]
     tool_input = event.get("tool_input") or {}
@@ -243,7 +306,7 @@ def run(settings: Path, stdin_text: str) -> tuple:
         raw = tool_input.get("file_path")
         expanded = _expand(raw, event.get("cwd")) if isinstance(raw, str) and raw else None
         record["path"] = os.path.realpath(expanded) if expanded else raw
-    chain_append(audit, record)
+    _lib.chain_append(audit, record)
     return allowed, reason
 
 

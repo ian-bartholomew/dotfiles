@@ -165,6 +165,32 @@ class SettingsTests(TabletopTestCase):
         self.assertIn(f"Read(/{proj}/**)", allow)
         self.assertIn(f"Edit(/{proj}/log.md)", allow)
 
+    def test_settings_write_allow_is_tmp_and_results(self):
+        proj = self.root / "projects" / "p1"
+        allow = render_settings(TEMPLATE, self.dir, SKILL, proj)["permissions"]["allow"]
+        self.assertEqual(sorted(r for r in allow if r.startswith(("Edit(", "Write("))),
+                         sorted([f"Edit(/{self.dir}/tmp/**)", f"Edit(/{self.dir}/runs/default/results/**)",
+                                 f"Edit(/{proj}/log.md)"]))
+
+    def test_settings_secret_denies_from_shared_list(self):
+        from tabletop_lib import SECRET_GLOBS
+        deny = render_settings(TEMPLATE, self.dir, SKILL, None)["permissions"]["deny"]
+        self.assertEqual([r for r in deny if r.startswith("Read(**")], [f"Read({g})" for g in SECRET_GLOBS])
+        for g in ("**/*.tfvars.json", "**/.netrc", "**/.pypirc", "**/.docker/config.json", "**/*kubeconfig*",
+                  "**/id_rsa*", "**/id_ed25519*", "**/.git/config", "**/.env*", "**/.npmrc"):
+            self.assertIn(g, SECRET_GLOBS)
+        self.assertNotIn("Read(**", TEMPLATE)
+
+    def test_rendered_settings_drive_the_guard(self):
+        from tabletop_guard import decide
+        control = self.dir / ".control"
+        control.mkdir()
+        (control / "tabletop-settings.json").write_text(json.dumps(render_settings(TEMPLATE, self.dir, SKILL, None)))
+        cfg = load_guard_config(control / "tabletop-settings.json")
+        self.assertTrue(decide("Write", {"file_path": f"{self.dir}/tmp/a.json", "content": ""}, cfg)[0])
+        for rel in ("state.json", "x/.control/accounts.json", "report.md"):
+            self.assertFalse(decide("Write", {"file_path": f"{self.dir}/{rel}", "content": ""}, cfg)[0], rel)
+
     def test_no_unrendered_tokens(self):
         self.assertNotIn("@", json.dumps(render_settings(TEMPLATE, self.dir, SKILL, None)))
 
@@ -431,7 +457,7 @@ class MainTests(TabletopTestCase):
         for glob in ("**/.env*", "**/*.tfstate*", "**/*.tfvars", "**/.terraform/**", "**/*.pem", "**/*.key",
                      "**/*secret*", "**/*credentials*", "**/.git-credentials", "**/.npmrc"):
             self.assertIn(glob, cfg.secret_globs)
-        self.assertIn(str(self.root / "tabletops/FAKE-1-2026-11-30"), cfg.write_roots)
+        self.assertEqual(sorted(cfg.write_roots), sorted([d + "/tmp", d + "/runs/default/results"]))
 
 
 class ShimTests(TabletopTestCase):

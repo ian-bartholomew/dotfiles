@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import fcntl
+import fnmatch
 import hashlib
 import html.parser
 import json
@@ -39,6 +40,28 @@ SESSION_SCRIPTS = [
     "build_baseline",
     "aws_readonly",
     "session_check",
+]
+
+# One list for the permission template (launch renders these as Read denies), the guard and verify_declaration.
+SECRET_GLOBS = [
+    "**/.env*",
+    "**/*.tfstate*",
+    "**/*.tfvars",
+    "**/*.tfvars.json",
+    "**/.terraform/**",
+    "**/*.pem",
+    "**/*.key",
+    "**/*secret*",
+    "**/*credentials*",
+    "**/.git-credentials",
+    "**/.npmrc",
+    "**/.netrc",
+    "**/.pypirc",
+    "**/.docker/config.json",
+    "**/*kubeconfig*",
+    "**/id_rsa*",
+    "**/id_ed25519*",
+    "**/.git/config",
 ]
 
 ZERO_HASH = "0" * 64
@@ -126,6 +149,21 @@ def require_inside(path: str, root: Path) -> Path:
     if Path(os.path.realpath(root)) not in real.parents:
         raise TabletopError(f"{path} must be a file under {root}")
     return real
+
+
+def glob_match(value: str, globs: list) -> bool:
+    """Case-insensitive match of a path against permission-style globs; `**/x` also matches a bare basename."""
+    value = value.casefold()
+    for g in globs:
+        g = g.casefold()
+        short = g[3:] if g.startswith("**/") else g
+        if fnmatch.fnmatch(value, g) or fnmatch.fnmatch(os.path.basename(value), short):
+            return True
+    return False
+
+
+def is_secret_path(paths: list, globs: list | None = None) -> bool:
+    return any(glob_match(str(p), SECRET_GLOBS if globs is None else globs) for p in paths)
 
 
 def atomic_write_json(path: Path, obj) -> None:

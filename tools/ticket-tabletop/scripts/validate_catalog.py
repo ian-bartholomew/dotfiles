@@ -3,8 +3,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from tabletop_lib import (Ledger, TabletopError, _split_key, atomic_write_json, cli_main, commit_state, load_kinds,
-                          load_state, normalize_key, read_json, resolve_dir)
+from tabletop_lib import (Ledger, TabletopError, _split_key, atomic_write_json, cli_main, commit_state, is_secret_path,
+                          load_kinds, load_state, normalize_key, read_json, resolve_dir)
 
 SKILL = Path(__file__).resolve().parent.parent
 
@@ -20,6 +20,8 @@ def verify_declaration(evidence: str, key: str, dev_root: Path) -> tuple:
     target = Path(os.path.realpath(root / rel))
     if target != root and root not in target.parents:
         return False, "evidence resolves outside dev root"
+    if is_secret_path([path, root / rel, target]):
+        return False, "evidence file can't be checked"
     if not target.is_file():
         return False, "evidence is not a file"
     lines = target.read_text(errors="replace").splitlines()

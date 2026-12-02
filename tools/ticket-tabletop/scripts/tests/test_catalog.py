@@ -82,6 +82,25 @@ class CatalogTests(TabletopTestCase):
         key = "dev/us-east-1/-/s3-bucket/${env}-fanflow-raw"
         self.assertTrue(verify_declaration("fake-infra/main.tf:10", key, DEV)[0])
 
+    def test_declaration_secret_file_refused_generically(self):
+        dev = self.root / "dev"
+        (dev / "repo" / ".docker").mkdir(parents=True)
+        (dev / "repo" / "nested").mkdir()
+        key = "dev/us-east-1/-/s3-bucket/api-token"
+        for rel in (".env", ".env.prod", "nested/terraform.tfvars", "x.tfvars.json", ".docker/config.json",
+                    "my-secret.yaml", "id_rsa"):
+            (dev / "repo" / rel).write_text("API-TOKEN=abc\n")
+        (dev / "repo" / "link.tf").symlink_to(dev / "repo" / ".env")
+        reasons = set()
+        for rel in (".env", ".env.prod", "nested/terraform.tfvars", "x.tfvars.json", ".docker/config.json",
+                    "my-secret.yaml", "id_rsa", "link.tf"):
+            for line in ("1", "2", "999"):
+                ok, reason = verify_declaration(f"repo/{rel}:{line}", key, dev)
+                self.assertFalse(ok, rel)
+                reasons.add(reason)
+        self.assertEqual(len(reasons), 1, reasons)
+        self.assertNotIn("line", reasons.pop())
+
     def test_declaration_bad_shapes(self):
         for ev in ("../x:1", "/etc/hosts:1", "fake-infra/main.tf", "fake-infra/main.tf:99", "fake-infra:1",
                    "fake-infra/main.tf:0", "fake-infra/main.tf:x",

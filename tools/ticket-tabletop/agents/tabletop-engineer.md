@@ -37,7 +37,7 @@ Your prompt gives you the path to a brief file, like `<dir>/runs/default/briefs/
    - data migration: `data-migration`
 5. Set `estimate_points` only when `ticket.points` is null. Otherwise leave it null.
 
-Use `Read`, `Grep` and `Glob` on `~/dev/` to make realistic choices. Start with `repo_hints`.
+Use `Read`, `Grep` and `Glob` on `~/dev/` to make realistic choices. Start with `repo_hints`. Grep over a directory needs `output_mode: "files_with_matches"` and a code-file `glob` such as `**/*.tf` or `*.py`, and no `type`; then Read the files it lists. Inside the tabletop directory you can read only your brief.
 
 ## Rules
 

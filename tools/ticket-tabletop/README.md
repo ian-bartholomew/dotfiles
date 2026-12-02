@@ -76,7 +76,7 @@ The session reuses the fbg-core Atlassian login through the shim. If `/mcp` show
 
 ## Known limitations
 
-Grep with count or files_with_matches mode over a directory acts as a regex oracle over file contents, secret files included. The 25-call engineer cap bounds how much can leak.
+Grep over a directory is allowed only in files_with_matches mode with a code-file glob (`**/*.tf`, `*.py` and so on). That still lets the session test regex guesses against a secret-named code file such as `secrets.yaml`, which the Read deny would block. No call cap bounds this, because the orchestrator has none.
 
 The shim relies on Claude Code keying saved MCP logins by plugin and server name (`plugin:fbg-core:atlassian`). A Claude Code change there would force a one-time `/mcp` login. Datadog is not available to the tabletop.
 

@@ -5,7 +5,8 @@
       "Read(/@SKILL@/**)",
       "Read(~/dev/**)",
       "Read(~/Documents/Work/wiki/**)",
-      "Edit(/@DIR@/**)",
+      "Edit(/@DIR@/tmp/**)",
+      "Edit(/@DIR@/runs/default/results/**)",
       "AskUserQuestion",
       "ToolSearch"
     ],
@@ -20,17 +21,7 @@
       "mcp__claude_ai_*",
       "WebFetch",
       "WebSearch",
-      "NotebookEdit",
-      "Read(**/.env*)",
-      "Read(**/*.tfstate*)",
-      "Read(**/*.tfvars)",
-      "Read(**/.terraform/**)",
-      "Read(**/*.pem)",
-      "Read(**/*.key)",
-      "Read(**/*secret*)",
-      "Read(**/*credentials*)",
-      "Read(**/.git-credentials)",
-      "Read(**/.npmrc)"
+      "NotebookEdit"
     ]
   },
   "hooks": {

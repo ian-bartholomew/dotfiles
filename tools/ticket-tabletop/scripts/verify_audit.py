@@ -12,6 +12,7 @@ from tabletop_lib import ATLASSIAN_PREFIX, ATLASSIAN_READ_TOOLS, chain_verify, c
 PLACEHOLDER = "Audit: pending verification"
 PRIOR_STAMP = re.compile(r"^Audit: (verified|AUDIT INVALID \(.*\))$")
 READ_MCP = {ATLASSIAN_PREFIX + t for t in ATLASSIAN_READ_TOOLS}
+SESSION_WRITE_DIRS = ("tmp", os.path.join("runs", "default", "results"))
 
 
 def _under(path: str, root: str) -> bool:
@@ -38,9 +39,9 @@ def _is_mutation(rec: dict, dir: str, log_md) -> bool:
         if not isinstance(raw, str) or not os.path.isabs(raw):
             return True
         real = os.path.realpath(raw)
-        if _under(real, dir):
+        if any(_under(real, os.path.join(dir, d)) for d in SESSION_WRITE_DIRS):
             return False
-        return not (log_md is not None and real.casefold() == log_md.casefold())
+        return not (tool == "Edit" and log_md is not None and real.casefold() == log_md.casefold())
     if tool.startswith("mcp__"):
         return tool not in READ_MCP
     return False

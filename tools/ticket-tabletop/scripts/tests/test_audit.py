@@ -79,12 +79,12 @@ class AuditTests(TabletopTestCase):
 
     def test_guard_records_resolved_relative_path(self):
         settings = write_settings(self.dir)
-        event = {"tool_name": "Write", "tool_input": {"file_path": "sub/a.json", "content": "x"},
+        event = {"tool_name": "Write", "tool_input": {"file_path": "tmp/a.json", "content": "x"},
                  "cwd": str(self.dir)}
         guard_run(settings, json.dumps(event))
         rec = json.loads((self.control / "guard-audit.jsonl").read_text().splitlines()[-1])
         self.assertEqual(rec["decision"], "allow")
-        self.assertEqual(rec["path"], str(self.dir / "sub" / "a.json"))
+        self.assertEqual(rec["path"], str(self.dir / "tmp" / "a.json"))
         self.assertEqual(verify(self.dir)["mutations_allowed"], 0)
 
     def test_verify_pass_on_clean_dir(self):
@@ -122,8 +122,8 @@ class AuditTests(TabletopTestCase):
 
     def test_inside_dir_write_and_read_mcp_not_counted(self):
         g = self.control / "guard-audit.jsonl"
-        chain_append(g, allow("Write", path=str(self.dir / "a.json")))
-        chain_append(g, allow("Edit", path=str(self.dir / "sub" / ".." / "b")))
+        chain_append(g, allow("Write", path=str(self.dir / "tmp" / "a.json")))
+        chain_append(g, allow("Edit", path=str(self.dir / "runs" / "default" / "results" / "x" / ".." / "b")))
         chain_append(g, allow(ATLASSIAN_PREFIX + "getJiraIssue"))
         chain_append(g, dict(allow("Write", path="/etc/x"), decision="deny"))
         res = verify(self.dir)
@@ -144,9 +144,23 @@ class AuditTests(TabletopTestCase):
 
     def test_outside_path_casefold_and_sibling_prefix(self):
         g = self.control / "guard-audit.jsonl"
-        chain_append(g, allow("Write", path=str(self.dir).upper() + "/a"))
-        chain_append(g, allow("Write", path=str(self.dir) + "-evil/a"))
+        chain_append(g, allow("Write", path=str(self.dir).upper() + "/TMP/a"))
+        chain_append(g, allow("Write", path=str(self.dir) + "-evil/tmp/a"))
         self.assertEqual(verify(self.dir)["mutations_allowed"], 1)
+
+    def test_writes_outside_tmp_and_results_counted(self):
+        g = self.control / "guard-audit.jsonl"
+        for rel in ("state.json", "report.md", "runs/default/ledger.jsonl", "runs/default/briefs/FAKE-1.json"):
+            chain_append(g, allow("Write", path=str(self.dir / rel)))
+        self.assertEqual(verify(self.dir)["mutations_allowed"], 4)
+
+    def test_project_log_write_counted(self):
+        proj = self.root / "projects" / "p" / "tabletops" / "FAKE-1-2026-11-30"
+        (proj / ".control").mkdir(parents=True)
+        chain_append(proj / ".control" / "audit.jsonl", {"tool": "Read"})
+        chain_append(proj / ".control" / "guard-audit.jsonl",
+                     allow("Write", path=str(proj.parent.parent / "log.md")))
+        self.assertEqual(verify(proj)["mutations_allowed"], 1)
 
     def test_project_log_exemption(self):
         proj = self.root / "projects" / "p" / "tabletops" / "FAKE-1-2026-11-30"

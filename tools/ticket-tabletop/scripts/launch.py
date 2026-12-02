@@ -18,6 +18,7 @@ from tabletop_lib import (
     ENGINEER,
     KEY_RE,
     SESSION_DIR_VAR,
+    SECRET_GLOBS,
     SESSION_SCRIPTS,
     SHIM_DIR_NAME,
     SKILL_NAME,
@@ -110,6 +111,7 @@ def render_settings(template: str, dir: Path, skill_real: Path, project_dir: Pat
     perms["allow"] += [f"Bash(python3 {skill_real}/scripts/{name}.py *)" for name in SESSION_SCRIPTS]
     perms["allow"] += [ATLASSIAN_PREFIX + tool for tool in ATLASSIAN_READ_TOOLS]
     perms["deny"] += [ATLASSIAN_PREFIX + tool for tool in ATLASSIAN_DENY_TOOLS]
+    perms["deny"] += [f"Read({g})" for g in SECRET_GLOBS]
     perms["allow"].append(f"Agent({ENGINEER})")
     if project_dir is not None:
         perms["allow"] += [f"Read(/{project_dir}/**)", f"Edit(/{project_dir}/log.md)"]
