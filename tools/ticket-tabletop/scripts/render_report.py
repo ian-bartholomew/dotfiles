@@ -24,13 +24,13 @@ CATEGORIES = ("missing-ticket", "missing-dependency", "ac-gap", "step-gap", "inc
               "sim-failed")
 SECTIONS = {
     "missing_tickets": ("missing-ticket",),
-    "missing_dependencies": ("missing-dependency", "collision-risk"),
-    "gaps": ("ac-gap", "step-gap"),
+    "missing_dependencies": ("missing-dependency", "collision-risk", "cycle"),
+    "gaps": ("ac-gap", "step-gap", "hygiene"),
     "incorrect": ("incorrect-ac", "incorrect-step", "declared-not-deployed"),
     "could_not_verify": ("couldnt-verify", "external-risk", "sim-failed"),
 }
 GRAPH_CATEGORIES = ("cycle", "hygiene")
-STUB_FIELDS = {"type": "type", "parent": "parent", "summary": "summary", "ac": "ac", "acceptance criteria": "ac"}
+SYSTEM_SOURCES = ("setup", "tools", "guard")
 BANNER = ("> Warning: more than half of the simulated tickets have no Blocks links in Jira, so missing links drive "
           "most findings below. Add the links under Jira actions first, then run the tabletop again.")
 DISCLAIMER = (
@@ -53,8 +53,34 @@ def _cell(text) -> str:
     return _one_line(text).replace("|", "\\|")
 
 
-def _sentence(text) -> str:
+def _text(text) -> str:
+    return _one_line(text).replace("<", "&lt;")
+
+
+def _code(text) -> str:
     text = _one_line(text)
+    longest = max((len(m) for m in re.findall(r"`+", text)), default=0)
+    pad = " " if longest else ""
+    ticks = "`" * (longest + 1)
+    return f"{ticks}{pad}{text}{pad}{ticks}"
+
+
+def _fenced(text, indent: str) -> list:
+    body = str(text).strip().splitlines()
+    longest = max((len(m) for m in re.findall(r"`+", str(text))), default=0)
+    fence = "`" * max(3, longest + 1)
+    return [indent + fence + "text"] + [indent + ln.rstrip() if ln.strip() else "" for ln in body] + [indent + fence]
+
+
+def _multiline(label: str, text, indent: str = "") -> list:
+    text = str(text).strip()
+    if len(text.splitlines()) == 1:
+        return [f"{indent}- {label}: {_text(text)}"]
+    return [f"{indent}- {label}:"] + _fenced(text, indent + "  ")
+
+
+def _sentence(text) -> str:
+    text = _text(text)
     return text if text.endswith((".", "!", "?")) else text + "."
 
 
@@ -77,7 +103,12 @@ def _keys(keys) -> str:
 
 
 def _evidence(refs) -> str:
-    return ", ".join(f"{e.get('run')}#{e.get('seq')}" for e in refs) or "none"
+    out = []
+    for e in refs:
+        run, seq = e.get("run"), e.get("seq")
+        if run is not None or seq is not None:
+            out.append(f"{run if run is not None else ''}{'#' + str(seq) if seq is not None else ''}")
+    return ", ".join(out) or "none"
 
 
 def _attrs(attrs) -> str:
@@ -86,10 +117,6 @@ def _attrs(attrs) -> str:
 
 def _bullets(items, empty: str = "None.") -> str:
     return "\n".join(f"- {i}" for i in items) if items else empty
-
-
-def _indented(text: str, prefix: str) -> list:
-    return [prefix + ln.rstrip() for ln in str(text).strip().splitlines() if ln.strip()]
 
 
 def _table(header: list, rows: list) -> str:
@@ -165,7 +192,7 @@ def _finding(f: dict) -> str:
     lines = [f"### {f['id']} ({f['severity']}) {f['category']}", "",
              f"- Tickets: {_keys(f['tickets'])}",
              f"- Affected: {_keys(f.get('affected') or [])}",
-             f"- Detail: {_one_line(f['detail'])}",
+             f"- Detail: {_text(f['detail'])}",
              f"- Evidence: {_evidence(f.get('evidence') or [])}",
              f"- Matched by: {'LLM' if f.get('matched_by') == 'llm' else 'script'}"]
     if f.get("severity_basis") == "estimated-points":
@@ -173,11 +200,9 @@ def _finding(f: dict) -> str:
     draft = f.get("draft_fix")
     if not draft or not str(draft).strip():
         lines.append("- Draft fix: none yet")
-    elif len(str(draft).strip().splitlines()) == 1:
-        lines.append(f"- Draft fix: {str(draft).strip()}")
     else:
-        lines += ["- Draft fix:"] + _indented(draft, "  ")
-    lines.append(f"- Fingerprint: `{f['fingerprint']}`")
+        lines += _multiline("Draft fix", draft)
+    lines.append(f"- Fingerprint: {_code(f['fingerprint'])}")
     return "\n".join(lines)
 
 
@@ -196,7 +221,7 @@ def _header(run: _Run) -> str:
                                                (classes.count("void"), "cancelled or duplicate")) if n]
     if skipped:
         simulated += f" ({' and '.join(skipped)}, not simulated)"
-    lines += [f"- Ticket: {run.root}, {_one_line(issue.get('summary') or 'no summary')}",
+    lines += [f"- Ticket: {run.root}, {_text(issue.get('summary') or 'no summary')}",
               f"- Date: {fetched[:10]}",
               f"- Snapshot taken: {fetched}",
               f"- Units simulated: {simulated}"]
@@ -252,14 +277,15 @@ def _graph_block(run: _Run) -> str:
     cp = g.get("critical_path") or {}
     path = _keys(cp.get("tickets") or [])
     basis = ", using estimated points" if cp.get("basis") == "estimated-points" else ""
-    lines = [f"- Blocks links between simulated tickets: {len(g.get('edges') or [])}",
+    lines = [f"- Dependency edges between simulated tickets, after Epic links are expanded to each ticket: "
+             f"{len(g.get('edges') or [])}",
              f"- Critical path: {path} ({_num(cp.get('length', 0))} points{basis})"]
     removed = [_link_line(a, b) for a, b in g.get("removed_edges") or []]
     if removed:
         lines.append(f"- Links ignored to break cycles: {', '.join(removed)}")
     graph_findings = run.of(GRAPH_CATEGORIES)
     if graph_findings:
-        lines.append("- Cycle and hygiene findings:")
+        lines.append("- Cycle and hygiene findings, shown in full under Missing dependencies and AC and step gaps:")
         for f in graph_findings:
             draft = f" Draft fix: {_sentence(f['draft_fix'])}" if f.get("draft_fix") else ""
             lines.append(f"  - {f['id']} ({f['severity']}) {f['category']}: {_sentence(f['detail'])}{draft}")
@@ -268,72 +294,68 @@ def _graph_block(run: _Run) -> str:
     return "\n".join(lines)
 
 
-def _parse_stub(text: str) -> dict:
-    fields: dict = {}
-    ac: list = []
-    in_ac = False
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        name, sep, value = line.partition(":")
-        field = STUB_FIELDS.get(name.strip().lower()) if sep else None
-        if field:
-            in_ac = field == "ac"
-            if in_ac:
-                if value.strip():
-                    ac.append(value.strip())
-            else:
-                fields[field] = value.strip()
-            continue
-        if in_ac:
-            ac.append(line[2:].strip() if line.startswith(("- ", "* ")) else line)
+def _fallback_stub(run: _Run, f: dict) -> str:
+    ticket = f["tickets"][0] if f["tickets"] else run.root
+    units = run.graph.get("units") or {}
+    parent = (units[ticket].get("epic") or run.root) if ticket in units else ticket
+    return "\n".join([f"- {f['id']}, for {_keys(f['tickets'])}:", "  - type: Story", f"  - parent: {parent}",
+                      "  - summary: fill this in, using the finding below", "  - AC: fill this in"])
+
+
+def _stub(n: int, stub: dict) -> str:
+    lines = [f"- Stub {n}:", f"  - type: {_text(stub.get('type') or '')}", f"  - parent: {stub.get('parent')}",
+             f"  - summary: {_text(stub.get('summary') or '')}"]
+    ac = stub.get("ac") or []
     if ac:
-        fields["ac"] = ac
-    return fields
-
-
-def _stub(f: dict) -> str:
-    head = f"- {f['id']}, for {_keys(f['tickets'])}"
-    draft = f.get("draft_fix")
-    if not draft or not str(draft).strip():
-        return f"{head}: no stub yet, because the draft fix for this finding is missing."
-    fields = _parse_stub(str(draft))
-    lines = [f"{head}:"]
-    for name in ("type", "parent", "summary"):
-        lines.append(f"  - {name}: {fields.get(name) or 'not in the draft'}")
-    if fields.get("ac"):
-        lines.append("  - AC:")
-        lines += [f"    - {item}" for item in fields["ac"]]
+        lines += ["  - AC:"] + [f"    - {_text(item)}" for item in ac]
     else:
-        lines.append("  - AC: not in the draft")
-    if not fields:
-        lines.append(f"  - draft: {_one_line(draft)}")
+        lines.append("  - AC: none given")
     return "\n".join(lines)
 
 
-def _jira_actions(run: _Run) -> str:
-    links = []
+def _finding_links(run: _Run, skip: set) -> list:
+    out = []
     for a, b, fs in run.dependency_links(("script", "llm")):
+        if (a, b) in skip:
+            continue
         ids = ", ".join(f["id"] for f in fs)
-        llm = " matched by the LLM, so check it first" if all(f["matched_by"] == "llm" for f in fs) else ""
-        links.append(f"{_link_line(a, b)} ({ids}{',' if llm else ''}{llm})")
-    stubs = [_stub(f) for f in run.of(("missing-ticket",))]
+        llm = ", matched by the LLM, so check it first" if all(f["matched_by"] == "llm" for f in fs) else ""
+        out.append(f"{_link_line(a, b)} ({ids}{llm})")
+    return out
+
+
+def _jira_actions(run: _Run) -> str:
+    actions = run.state.get("jira_actions") or {}
+    if any(actions.get(k) for k in ("links", "stubs", "ac_rewrites")):
+        pairs = sorted({(l["from"], l["to"]) for l in actions.get("links") or []},
+                       key=lambda ab: (_natural(ab[0]), _natural(ab[1])))
+        links = _bullets([_link_line(a, b) for a, b in pairs])
+        extra = _finding_links(run, set(pairs))
+        if extra:
+            links += "\n\nLinks from the findings that the drafted actions leave out:\n\n" + _bullets(extra)
+        stubs = [_stub(n, st) for n, st in enumerate(actions.get("stubs") or [], start=1)]
+        rewrites = []
+        for r in sorted(actions.get("ac_rewrites") or [], key=lambda r: _natural(r["ticket"])):
+            rewrites += _multiline(r["ticket"], r["text"])
+        return "\n\n".join([
+            "### Links to add\n\n" + links,
+            "### Missing tickets to create\n\n" + ("\n".join(stubs) if stubs else "None."),
+            "### AC rewrites\n\n" + ("\n".join(rewrites) if rewrites else "None."),
+        ])
+    stubs = [_fallback_stub(run, f) for f in run.of(("missing-ticket",))]
     incorrect = run.of(("incorrect-ac",))
     rewrites = []
     for f in (f for f in incorrect if f.get("draft_fix") and str(f["draft_fix"]).strip()):
-        text = str(f["draft_fix"]).strip()
         ticket = f["tickets"][0] if f["tickets"] else "unknown"
-        if len(text.splitlines()) == 1:
-            rewrites.append(f"- {ticket} ({f['id']}): {text}")
-        else:
-            rewrites.append("\n".join([f"- {ticket} ({f['id']}):"] + _indented(text, "  ")))
+        rewrites += _multiline(f"{ticket} ({f['id']})", f["draft_fix"])
     undrafted = [f["id"] for f in incorrect if not (f.get("draft_fix") and str(f["draft_fix"]).strip())]
     rewrite_text = "\n".join(rewrites) if rewrites else "None."
     if undrafted:
         rewrite_text += f"\n\nIncorrect AC findings with no drafted rewrite yet: {', '.join(undrafted)}."
     return "\n\n".join([
-        "### Links to add\n\n" + _bullets(links),
+        "No Jira actions were drafted, so these come straight from the findings. Fill in each stub before you "
+        "create it.",
+        "### Links to add\n\n" + _bullets(_finding_links(run, set())),
         "### Missing tickets to create\n\n" + ("\n".join(stubs) if stubs else "None."),
         "### AC rewrites\n\n" + rewrite_text,
     ])
@@ -352,7 +374,20 @@ def _collisions(run: _Run, sched) -> str:
     row = next(r for r in sched["rows"] if r["n"] == sched["recommended"])
     items = sorted({(c["a"], c["b"], c["catalog_id"]) for c in row["collisions"]},
                    key=lambda c: (_natural(c[0]), _natural(c[1]), c[2]))
-    lines = [f"{a} and {b} may run at the same time and both change {run.entry_name(cid)}" for a, b, cid in items]
+    touches = run.state.get("touches") or {}
+
+    def writes(ticket: str) -> set:
+        return {run.matches.get(i, i) for i in (touches.get(ticket) or {}).get("writes") or []}
+
+    lines = []
+    for a, b, cid in items:
+        name = run.entry_name(cid)
+        wa, wb = cid in writes(a), cid in writes(b)
+        if wa == wb:
+            lines.append(f"{a} and {b} may run at the same time and both change {name}")
+        else:
+            writer, user = (a, b) if wa else (b, a)
+            lines.append(f"{writer} changes and {user} uses {name}, and they may run at the same time")
     return f"Likely collisions at N={row['n']}:\n\n" + _bullets(lines)
 
 
@@ -365,6 +400,11 @@ def _schedule_block(run: _Run, sched, proposed: bool) -> str:
                      + _bullets([_link_line(a, b) for a, b in sched.get("added_links") or []]))
         parts.append("Links skipped because they would make a cycle:\n\n"
                      + _bullets([_link_line(a, b) for a, b in sched.get("skipped_links") or []]))
+        nodes = set(run.graph.get("nodes") or [])
+        outside = [_link_line(a, b) for a, b, _ in run.dependency_links(("script",))
+                   if a not in nodes or b not in nodes]
+        parts.append("Links that involve a ticket outside the simulated tree are not simulated, so they are not in "
+                     "this schedule:\n\n" + _bullets(outside))
     if not sched.get("rows"):
         parts.append("No units to schedule.")
         return "\n\n".join(parts)
@@ -472,7 +512,7 @@ def _dismissed(run: _Run) -> str:
     stale = sorted(run.dismissed_fps - found)
     if stale:
         out.append("These dismissed fingerprints matched no finding in this run:\n\n"
-                   + _bullets(f"`{fp}`" for fp in stale))
+                   + _bullets([_code(fp) for fp in stale]))
     return "\n\n".join(out)
 
 
@@ -527,8 +567,13 @@ def merged_audit(dir: Path) -> list:
 
 
 def _audit(run: _Run, rows: list) -> str:
-    out = ["Sources: setup is the setup ledger, default is the simulation ledger, tools is every tool call, and "
-           "guard is every guard decision."]
+    runs = sorted({r["source"] for r in rows} - set(SYSTEM_SOURCES))
+    ledgers = ""
+    if runs:
+        ledgers = (f" {runs[0]} is the simulation ledger," if len(runs) == 1
+                   else f" {', '.join(runs)} are the simulation ledgers,")
+    out = [f"Sources: setup is the setup ledger,{ledgers} tools is every tool call, and guard is every guard "
+           "decision."]
     if not rows:
         out.append("No audit records were found.")
     elif len(rows) <= AUDIT_LIMIT:

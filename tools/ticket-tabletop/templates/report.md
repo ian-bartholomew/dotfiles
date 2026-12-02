@@ -20,13 +20,13 @@ $missing_tickets
 
 ## Missing dependencies
 
-A ticket uses something another ticket makes, but Jira has no Blocks link between them. Collision risks are here too: tickets that change the same thing with no link between them.
+A ticket uses something another ticket makes, but Jira has no Blocks link between them. Collision risks are here too (tickets that touch the same thing with no link between them), and so are dependency cycles.
 
 $missing_dependencies
 
 ## AC and step gaps
 
-Acceptance criteria an engineer could not meet, and steps the ticket leaves out.
+Acceptance criteria an engineer could not meet, and steps the ticket leaves out. Hygiene findings are here too, such as tickets with no AC or no points.
 
 $gaps
 

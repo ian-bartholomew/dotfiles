@@ -192,9 +192,11 @@ def _resolve(dir: Path, state: dict) -> tuple:
                 unresolved.setdefault(cid, []).append({"ticket": t, "required_attrs": required,
                                                        "reason": n["reason"]})
                 continue
+            declared = any(v.get("source") == "declared-in-code" for v in w.state["versions"].get(cid, []))
+            why = ("which is declared in code but not found in AWS, and no simulated ticket creates it" if declared
+                   else "and no ticket, real resource, declaration or external output provides it")
             f = w.finding("missing-ticket", "missing-ticket-critical" if t in w.critical else "missing-ticket", [t],
-                          f"{t} needs {key}{_attrs_text(required)}, and no ticket, real resource, declaration or "
-                          "external output provides it", cid, evidence=ev, matched_by=by)
+                          f"{t} needs {key}{_attrs_text(required)}, {why}", cid, evidence=ev, matched_by=by)
             if w.estimated_path:
                 f["severity_basis"] = "estimated-points"
             findings.append(f)

@@ -18,7 +18,7 @@ import test_reconcile
 from build_graph import build
 from ingest_llm import ingest
 from reconcile import finalize
-from render_report import HEADINGS, main as render_main, render
+from render_report import HEADINGS, _evidence, main as render_main, render
 from schedule import schedule
 from tabletop_lib import Ledger, atomic_write_json, chain_append, load_severity, load_state, read_json
 from verify_audit import PLACEHOLDER
@@ -29,6 +29,13 @@ SCRIPT = SKILL / "scripts" / "render_report.py"
 TABLE = load_severity(SKILL)
 EVENTS_ENTRY = {"kind": "s3-bucket", "key": "dev/us-east-1/-/s3-bucket/processed-events",
                 "description": "bucket for processed events"}
+JIRA_ACTIONS = {
+    "links": [{"from": "FAKE-15", "to": "FAKE-16"}, {"from": "FAKE-13", "to": "FAKE-12"}],
+    "stubs": [{"type": "Task", "parent": "FAKE-1", "summary": "Create the fanflow endpoint SSM parameter in dev",
+               "ac": ["/fanflow/dev/endpoint exists in dev", "FAKE-2 reads it at deploy time"]}],
+    "ac_rewrites": [{"ticket": "FAKE-16", "text": "- Events land in dev-events\n"
+                                                  "- The bucket uses KMS encryption, set up by FAKE-15"}],
+}
 ACCOUNTS = {"accounts": {"dev": {"profile": "dev-readonly", "account_id": "111111111111",
                                  "arn": "arn:aws:sts::111111111111:assumed-role/ReadOnly/tabletop"}}}
 
@@ -86,7 +93,7 @@ def build_fixture_run(case, dir: Path) -> None:
                 "Add a link: FAKE-13 blocks FAKE-12.",
         }
         ingest(dir, "draft-fixes", put(dir, "fixes.json", {
-            "fixes": fixes, "jira_actions": {"links": [], "stubs": [], "ac_rewrites": []}}))
+            "fixes": fixes, "jira_actions": JIRA_ACTIONS}))
         state = load_state(dir)
         for name, proposed in (("schedule-current.json", False), ("schedule-proposed.json", True)):
             atomic_write_json(dir / name, schedule(read_json(dir / "graph.json"), state, 8, proposed))
@@ -110,6 +117,11 @@ def empty_epic_snapshot() -> dict:
             "blocks": [], "blocked_by": [], "points": None, "rank": "0|a", "in_tree": True, "fetch_error": None}
     return {"root": "FAKE-40", "fetched_at": "2026-11-29T09:30:00Z", "method": "parent", "field_ids": {},
             "issues": {"FAKE-40": epic}}
+
+
+def section(text: str, heading: str) -> str:
+    after = text.split(heading + "\n", 1)[1]
+    return after.split("\n## ", 1)[0]
 
 
 def open_count(text: str) -> int:
@@ -167,6 +179,87 @@ class RenderFixtureTests(TabletopTestCase):
         self.assertNotIn("\u2014", (SKILL / "templates" / "report.md").read_text())
         self.assertIn("with a dash", out)
 
+    def set_state(self, **changes):
+        state = load_state(self.dir)
+        state.update(changes)
+        atomic_write_json(self.dir / "state.json", state)
+        return state
+
+    def test_jira_actions_drafted(self):
+        jira = section(render(self.dir, self.base), "## Jira actions")
+        drafted, rest = jira.split("Links from the findings that the drafted actions leave out:", 1)
+        self.assertLess(drafted.index("- FAKE-13 blocks FAKE-12"), drafted.index("- FAKE-15 blocks FAKE-16"))
+        self.assertEqual(jira.count("FAKE-13 blocks FAKE-12"), 1)
+        self.assertEqual(jira.count("FAKE-15 blocks FAKE-16"), 1)
+        links_left = rest.split("###", 1)[0]
+        self.assertIn("- FAKE-15 blocks FAKE-18 (F-010)", links_left)
+        self.assertIn("- OUT-5 blocks FAKE-12 (F-011)", links_left)
+        for line in ("- Stub 1:", "  - type: Task", "  - parent: FAKE-1", "    - FAKE-2 reads it at deploy time",
+                     "- FAKE-16:", "  - The bucket uses KMS encryption, set up by FAKE-15"):
+            self.assertIn(line + "\n", jira)
+        self.assertNotIn("No Jira actions were drafted", jira)
+
+    def assert_fallback(self, jira: str):
+        self.assertIn("No Jira actions were drafted", jira)
+        self.assertIn("- FAKE-13 blocks FAKE-12 (F-008)", jira)
+        self.assertIn("- F-012, for FAKE-2:\n  - type: Story\n  - parent: FAKE-1\n  - summary: fill this in", jira)
+        self.assertIn("- F-013, for FAKE-30:\n  - type: Story\n  - parent: FAKE-30\n", jira)
+        self.assertNotIn("Stub 1", jira)
+        self.assertIn("- FAKE-16 (F-006): AC 2: the events bucket uses KMS encryption", jira)
+
+    def test_jira_actions_absent(self):
+        state = load_state(self.dir)
+        del state["jira_actions"]
+        atomic_write_json(self.dir / "state.json", state)
+        self.assert_fallback(section(render(self.dir, self.base), "## Jira actions"))
+
+    def test_jira_actions_empty_lists(self):
+        self.set_state(jira_actions={"links": [], "stubs": [], "ac_rewrites": []})
+        self.assert_fallback(section(render(self.dir, self.base), "## Jira actions"))
+
+    def test_collision_wording(self):
+        engineer = section(render(self.dir, self.base), "## Engineer count")
+        self.assertIn("- FAKE-13 changes and FAKE-12 uses C-004 (", engineer)
+        self.assertIn("- FAKE-24 and FAKE-25 may run at the same time and both change C-003 (", engineer)
+        self.assertIn("Links that involve a ticket outside the simulated tree", engineer)
+        self.assertIn("- OUT-5 blocks FAKE-12\n", engineer)
+
+    def test_cycle_rendered_in_full(self):
+        out = render(self.dir, self.base)
+        [cycle] = [f for f in load_state(self.dir)["findings"] if f["category"] == "cycle"]
+        deps = section(out, "## Missing dependencies")
+        self.assertIn(f"### {cycle['id']} (blocker) cycle", deps)
+        self.assertIn(f"- Fingerprint: `{cycle['fingerprint']}`", deps)
+        self.assertIn("### F-014 (minor) hygiene", section(out, "## AC and step gaps"))
+
+    def test_evidence_partial(self):
+        self.assertEqual(_evidence([{"run": "default", "seq": 3}, {"run": "setup"}, {"seq": 4}, {}]),
+                         "default#3, setup, #4")
+        self.assertEqual(_evidence([{}]), "none")
+        self.assertEqual(_evidence([]), "none")
+
+    def test_injection_escaped(self):
+        state = load_state(self.dir)
+        hygiene = next(f for f in state["findings"] if f["fingerprint"] == "hygiene|no-ac:FAKE-25|-")
+        hygiene["detail"] = "</details> broke out"
+        hygiene["draft_fix"] = "<details> again"
+        other = next(f for f in state["findings"] if f["category"] == "incorrect-step")
+        other["fingerprint"] = "incorrect-step|a`b|-"
+        atomic_write_json(self.dir / "state.json", state)
+        out = render(self.dir, self.base)
+        self.assertEqual(out.count("</details>"), 1)
+        self.assertEqual(out.count("<details>"), 1)
+        self.assertIn("- Detail: &lt;/details> broke out", out)
+        self.assertIn("- Fingerprint: `` incorrect-step|a`b|- ``", out)
+
+    def test_mark_complete_keeps_other_keys(self):
+        cmd = [sys.executable, str(SCRIPT), str(self.dir)]
+        subprocess.run(cmd, check=True, capture_output=True)
+        before = load_state(self.dir)
+        subprocess.run(cmd + ["--mark-complete"], check=True, capture_output=True)
+        expected = json.dumps(dict(before, status="complete"), sort_keys=True, indent=2) + "\n"
+        self.assertEqual((self.dir / "state.json").read_text(), expected)
+
     def test_mark_complete(self):
         cmd = [sys.executable, str(SCRIPT), str(self.dir)]
         r = subprocess.run(cmd + ["--mark-complete"], capture_output=True, text=True)
@@ -187,6 +280,22 @@ class RenderMinimalTests(TabletopTestCase):
     def setUp(self):
         super().setUp()
         self.base = self.root / "tabletops"
+
+    def ledger_run(self, lines: int) -> str:
+        minimal_run(self.dir, copy.deepcopy(read_json(FEATURE / "snapshot.json")))
+        (self.dir / "runs" / "default").mkdir(parents=True, exist_ok=True)
+        ledger = Ledger(self.dir / "runs" / "default" / "ledger.jsonl", "default")
+        for _ in range(lines):
+            ledger.append(actor="engineer", ticket="FAKE-12", action="use", catalog_id="C-001", result="ok")
+        return render(self.dir, self.base)
+
+    def test_audit_boundary(self):
+        out = self.ledger_run(200)
+        self.assertIn("Merged log, oldest first (200 lines)", out)
+        self.assertIn("default is the simulation ledger", out)
+        out = self.ledger_run(1)
+        self.assertIn("The merged log has 201 lines", out)
+        self.assertIn("| default | use | ok | 201 |", out)
 
     def test_large_audit_summarized(self):
         snapshot = copy.deepcopy(read_json(FEATURE / "snapshot.json"))

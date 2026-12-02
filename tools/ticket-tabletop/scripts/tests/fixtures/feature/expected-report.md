@@ -38,10 +38,10 @@ Top three blockers:
 
 ### Dependency graph
 
-- Blocks links between simulated tickets: 47
+- Dependency edges between simulated tickets, after Epic links are expanded to each ticket: 47
 - Critical path: FAKE-11, FAKE-16, FAKE-21, FAKE-22 (12 points)
 - Links ignored to break cycles: FAKE-22 blocks FAKE-21
-- Cycle and hygiene findings:
+- Cycle and hygiene findings, shown in full under Missing dependencies and AC and step gaps:
   - F-001 (blocker) cycle: dependency cycle among FAKE-21, FAKE-22.
   - F-014 (minor) hygiene: FAKE-23 has no points; estimated 3.
 
@@ -51,26 +51,32 @@ Changes to make in Jira, ready to copy. These are drafts, so check each one befo
 
 ### Links to add
 
+- FAKE-13 blocks FAKE-12
+- FAKE-15 blocks FAKE-16
+
+Links from the findings that the drafted actions leave out:
+
 - FAKE-11 blocks FAKE-18 (F-009, matched by the LLM, so check it first)
-- FAKE-13 blocks FAKE-12 (F-008)
-- FAKE-15 blocks FAKE-16 (F-010)
 - FAKE-15 blocks FAKE-18 (F-010)
 - OUT-5 blocks FAKE-12 (F-011)
 
 ### Missing tickets to create
 
-- F-012, for FAKE-2:
+- Stub 1:
   - type: Task
   - parent: FAKE-1
   - summary: Create the fanflow endpoint SSM parameter in dev
   - AC:
     - /fanflow/dev/endpoint exists in dev
     - FAKE-2 reads it at deploy time
-- F-013, for FAKE-30: no stub yet, because the draft fix for this finding is missing.
 
 ### AC rewrites
 
-- FAKE-16 (F-006): AC 2: the events bucket uses KMS encryption, set up by FAKE-15.
+- FAKE-16:
+  ```text
+  - Events land in dev-events
+  - The bucket uses KMS encryption, set up by FAKE-15
+  ```
 
 ## Missing tickets
 
@@ -80,16 +86,18 @@ Work that a ticket needs, but no ticket, real resource, code declaration or outs
 
 - Tickets: FAKE-2
 - Affected: none
-- Detail: FAKE-2 needs dev/us-east-1/-/ssm-parameter//fanflow/dev/endpoint, and no ticket, real resource, declaration or external output provides it
+- Detail: FAKE-2 needs dev/us-east-1/-/ssm-parameter//fanflow/dev/endpoint, which is declared in code but not found in AWS, and no simulated ticket creates it
 - Evidence: default#3
 - Matched by: script
 - Draft fix:
+  ```text
   type: Task
   parent: FAKE-1
   summary: Create the fanflow endpoint SSM parameter in dev
   AC:
   - /fanflow/dev/endpoint exists in dev
   - FAKE-2 reads it at deploy time
+  ```
 - Fingerprint: `missing-ticket|dev/us-east-1/-/ssm-parameter//fanflow/dev/endpoint|-`
 
 ### F-013 (major) missing-ticket
@@ -104,7 +112,17 @@ Work that a ticket needs, but no ticket, real resource, code declaration or outs
 
 ## Missing dependencies
 
-A ticket uses something another ticket makes, but Jira has no Blocks link between them. Collision risks are here too: tickets that change the same thing with no link between them.
+A ticket uses something another ticket makes, but Jira has no Blocks link between them. Collision risks are here too (tickets that touch the same thing with no link between them), and so are dependency cycles.
+
+### F-001 (blocker) cycle
+
+- Tickets: FAKE-21, FAKE-22
+- Affected: none
+- Detail: dependency cycle among FAKE-21, FAKE-22
+- Evidence: none
+- Matched by: script
+- Draft fix: none yet
+- Fingerprint: `cycle|cycle:FAKE-21,FAKE-22|-`
 
 ### F-003 (major) collision-risk
 
@@ -158,9 +176,17 @@ A ticket uses something another ticket makes, but Jira has no Blocks link betwee
 
 ## AC and step gaps
 
-Acceptance criteria an engineer could not meet, and steps the ticket leaves out.
+Acceptance criteria an engineer could not meet, and steps the ticket leaves out. Hygiene findings are here too, such as tickets with no AC or no points.
 
-None found.
+### F-014 (minor) hygiene
+
+- Tickets: FAKE-23
+- Affected: none
+- Detail: FAKE-23 has no points; estimated 3
+- Evidence: none
+- Matched by: script
+- Draft fix: none yet
+- Fingerprint: `hygiene|estimated-points:FAKE-23|-`
 
 ## Incorrect AC or steps
 
@@ -215,8 +241,8 @@ Critical path: 12 points (FAKE-11, FAKE-16, FAKE-21, FAKE-22).
 
 Likely collisions at N=3:
 
-- FAKE-12 and FAKE-13 may run at the same time and both change C-004 (dev/us-east-1/-/s3-bucket/${env}-fanflow-raw)
-- FAKE-15 and FAKE-16 may run at the same time and both change C-005 (dev/us-east-1/-/s3-bucket/dev-events)
+- FAKE-13 changes and FAKE-12 uses C-004 (dev/us-east-1/-/s3-bucket/${env}-fanflow-raw), and they may run at the same time
+- FAKE-15 changes and FAKE-16 uses C-005 (dev/us-east-1/-/s3-bucket/dev-events), and they may run at the same time
 - FAKE-24 and FAKE-25 may run at the same time and both change C-003 (dev/us-east-1/-/iam-role/dev-fanflow-writer)
 
 ### With the proposed links
@@ -230,6 +256,10 @@ Links added for this schedule, from script-matched missing dependencies:
 Links skipped because they would make a cycle:
 
 None.
+
+Links that involve a ticket outside the simulated tree are not simulated, so they are not in this schedule:
+
+- OUT-5 blocks FAKE-12
 
 | N | makespan | idle | utilization | collisions |
 |---|---|---|---|---|
