@@ -162,15 +162,23 @@ class _Run:
         entry = self.catalog.get(cid) or self.new_entries.get(cid)
         return f"{cid} ({entry['key']})" if entry else cid
 
+    @staticmethod
+    def _link_pairs(f: dict) -> list:
+        if f["category"] != "missing-dependency" or len(f["tickets"]) < 2:
+            return []
+        needer, producer = f["tickets"][:2]
+        return [(producer, x) for x in [needer] + list(f.get("affected") or []) if x != producer]
+
+    def dismissed_links(self) -> set:
+        return {pair for f in self.dismissed for pair in self._link_pairs(f)}
+
     def dependency_links(self, matched_by) -> list:
         links: dict = {}
         for f in self.of(("missing-dependency",)):
-            if f["matched_by"] not in matched_by or len(f["tickets"]) < 2:
+            if f["matched_by"] not in matched_by:
                 continue
-            needer, producer = f["tickets"][:2]
-            for x in [needer] + list(f.get("affected") or []):
-                if x != producer:
-                    links.setdefault((producer, x), []).append(f)
+            for pair in self._link_pairs(f):
+                links.setdefault(pair, []).append(f)
         return [(a, b, fs) for (a, b), fs in sorted(links.items(), key=lambda kv: (_natural(kv[0][0]),
                                                                                     _natural(kv[0][1])))]
 
@@ -314,7 +322,7 @@ def _finding_links(run: _Run, skip: set) -> list:
 def _jira_actions(run: _Run) -> str:
     actions = run.state.get("jira_actions") or {}
     if any(actions.get(k) for k in ("links", "stubs", "ac_rewrites")):
-        pairs = sorted({(l["from"], l["to"]) for l in actions.get("links") or []},
+        pairs = sorted({(l["from"], l["to"]) for l in actions.get("links") or []} - run.dismissed_links(),
                        key=lambda ab: (_natural(ab[0]), _natural(ab[1])))
         links = _bullets([_link_line(a, b) for a, b in pairs])
         extra = _finding_links(run, set(pairs))

@@ -30,6 +30,7 @@ KEY_RE = re.compile(r"^[A-Z][A-Z0-9]+-[0-9]+$")
 NAME_RE = re.compile(r"^[a-z0-9-]+$")
 PROFILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 SESSION_ENV_VAR = "ENABLE_CLAUDEAI_MCP_SERVERS"
+SESSION_DIR_VAR = "TABLETOP_SESSION_DIR"
 TOOLS = "Read,Grep,Glob,Write,Edit,Bash,Agent,AskUserQuestion,ToolSearch"
 
 
@@ -274,9 +275,10 @@ def _run(argv: list, runner, now: datetime) -> int:
     cmd = build_argv(claude, dir, args.key, flags, args.project, snapshot,
                      read_dirs(project_dir.resolve() if project_dir else None))
     if args.dry_run:
-        print(f"{SESSION_ENV_VAR}=false " + " ".join(shlex.quote(c) for c in cmd))
+        print(f"{SESSION_ENV_VAR}=false {SESSION_DIR_VAR}={shlex.quote(str(dir))} "
+              + " ".join(shlex.quote(c) for c in cmd))
         return 0
-    session = _exec(runner, cmd, cwd=dir, env={**os.environ, SESSION_ENV_VAR: "false"})
+    session = _exec(runner, cmd, cwd=dir, env={**os.environ, SESSION_ENV_VAR: "false", SESSION_DIR_VAR: str(dir)})
     verify = _exec(runner, [sys.executable, str(SKILL_DIR / "scripts" / "verify_audit.py"), str(dir), "--stamp"],
                    capture_output=True, text=True)
     if verify.stdout:

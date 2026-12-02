@@ -199,6 +199,14 @@ class RenderFixtureTests(TabletopTestCase):
             self.assertIn(line + "\n", jira)
         self.assertNotIn("No Jira actions were drafted", jira)
 
+    def test_drafted_link_of_dismissed_finding_dropped(self):
+        target = next(f for f in load_state(self.dir)["findings"] if f["category"] == "missing-dependency"
+                      and f["tickets"][:2] == ["FAKE-12", "FAKE-13"])
+        (self.base / "FAKE-1-dismissed.yml").write_text(f"- {target['fingerprint']}\n")
+        jira = section(render(self.dir, self.base), "## Jira actions")
+        self.assertNotIn("FAKE-13 blocks FAKE-12", jira)
+        self.assertIn("- FAKE-15 blocks FAKE-16", jira)
+
     def assert_fallback(self, jira: str):
         self.assertIn("No Jira actions were drafted", jira)
         self.assertIn("- FAKE-13 blocks FAKE-12 (F-008)", jira)

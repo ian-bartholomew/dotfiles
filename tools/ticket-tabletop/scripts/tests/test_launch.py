@@ -121,7 +121,8 @@ class SettingsTests(TabletopTestCase):
         allow = render_settings(TEMPLATE, self.dir, SKILL, None)["permissions"]["allow"]
         bash = [r for r in allow if r.startswith("Bash(")]
         self.assertEqual(sorted(bash), sorted(f"Bash(python3 {SKILL}/scripts/{n}.py *)" for n in SESSION_SCRIPTS))
-        self.assertEqual(len(bash), 10)
+        self.assertEqual(len(bash), 11)
+        self.assertIn(f"Bash(python3 {SKILL}/scripts/session_check.py *)", bash)
 
     def test_settings_hooks_block_on_failure(self):
         hooks = render_settings(TEMPLATE, self.dir, SKILL, None)["hooks"]
@@ -254,7 +255,8 @@ class MainTests(TabletopTestCase):
         self.assertIn("--permission-mode dontAsk", self.out)
         self.assertNotIn("--strict-mcp-config", self.out)
         self.assertNotIn("--mcp-config", self.out)
-        self.assertTrue(self.out.startswith("ENABLE_CLAUDEAI_MCP_SERVERS=false "))
+        self.assertTrue(self.out.startswith("ENABLE_CLAUDEAI_MCP_SERVERS=false "
+                                            f"TABLETOP_SESSION_DIR={self.root / 'tabletops/FAKE-1-2026-11-30'} "))
         self.assertIn(f"--plugin-dir {SKILL}/fbg-core-shim", self.out)
 
     def test_dry_run_accounts_placeholder(self):
@@ -310,6 +312,8 @@ class MainTests(TabletopTestCase):
         self.assertEqual(runner.calls[0][-1:], ["--help"])
         self.assertEqual(runner.calls[1][1], "--restricted")
         self.assertEqual(runner.kws[1]["env"]["ENABLE_CLAUDEAI_MCP_SERVERS"], "false")
+        self.assertEqual(runner.kws[1]["env"]["TABLETOP_SESSION_DIR"], str(self.root / "tabletops/FAKE-1-2026-11-30"))
+        self.assertNotIn("TABLETOP_SESSION_DIR", os.environ)
         self.assertNotIn("env", runner.kws[2])
         self.assertNotIn("ENABLE_CLAUDEAI_MCP_SERVERS", os.environ)
         self.assertTrue(runner.calls[2][-2:] == [str(self.root / "tabletops/FAKE-1-2026-11-30"), "--stamp"])

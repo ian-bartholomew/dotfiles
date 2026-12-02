@@ -38,6 +38,7 @@ SESSION_SCRIPTS = [
     "render_report",
     "build_baseline",
     "aws_readonly",
+    "session_check",
 ]
 
 ZERO_HASH = "0" * 64
@@ -310,13 +311,13 @@ def extract_ac(description: str | None) -> list | None:
     return items
 
 
-HTML_TAGS = ("p|br|h[1-6]|ul|ol|li|pre|code|strong|em|b|i|u|s|del|a|span|div|table|thead|tbody|tr|td|th|"
-             "blockquote|hr|img|sub|sup")
-_HTML_TAG = re.compile(rf"</?(?:{HTML_TAGS})(?:\s[^<>]*)?/?>", re.IGNORECASE)
+_HTML_START = re.compile(r"^\s*<(?:p|h[1-6]|ul|ol|div|table|pre|blockquote)\b", re.IGNORECASE)
+_BLOCK_TAGS = ("div", "tr", "blockquote", "table", "pre", "hr")
+_HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 
 
 def looks_like_html(text) -> bool:
-    return isinstance(text, str) and bool(_HTML_TAG.search(text))
+    return isinstance(text, str) and bool(_HTML_START.match(text))
 
 
 class _TextParser(html.parser.HTMLParser):
@@ -327,6 +328,9 @@ class _TextParser(html.parser.HTMLParser):
         self.buf = ""
         self.depth = 0
         self.pre = 0
+        self.cell = 0
+        self.cells_in_row = 0
+        self.heading = False
 
     def flush(self) -> None:
         text = self.buf.strip() if not self.pre else self.buf
@@ -334,34 +338,61 @@ class _TextParser(html.parser.HTMLParser):
             self.lines.append(self.prefix + text)
         self.prefix, self.buf = "", ""
 
+    def space(self) -> None:
+        if self.buf and not self.buf.endswith(" "):
+            self.buf += " "
+
     def handle_starttag(self, tag, attrs):
-        if tag in ("ul", "ol"):
+        if tag in ("td", "th"):
+            if self.cells_in_row:
+                self.buf = self.buf.rstrip() + " | "
+            self.cells_in_row += 1
+            self.cell += 1
+        elif tag in ("strong", "b"):
+            if not self.heading:
+                self.buf += "**"
+        elif self.cell:
+            if tag in ("p", "br", "li", "div") or tag in _HEADINGS:
+                self.space()
+        elif tag in ("ul", "ol"):
             self.flush()
             self.depth += 1
         elif tag == "li":
             self.flush()
             self.prefix = "  " * max(self.depth - 1, 0) + "- "
-        elif len(tag) == 2 and tag[0] == "h" and tag[1] in "123456":
+        elif tag in _HEADINGS:
             self.flush()
             self.prefix = "#" * int(tag[1]) + " "
-        elif tag == "p":
+            self.heading = True
+        elif tag in ("p", "br", "hr"):
+            if tag != "p" or self.buf.strip():
+                self.flush()
+        elif tag in _BLOCK_TAGS:
             if self.buf.strip():
                 self.flush()
-        elif tag == "br":
-            self.flush()
-        elif tag == "pre":
-            self.flush()
-            self.pre += 1
+            if tag == "tr":
+                self.cells_in_row = 0
+            elif tag == "pre":
+                self.pre += 1
 
     def handle_endtag(self, tag):
-        if tag in ("ul", "ol"):
+        if tag in ("td", "th"):
+            self.cell = max(self.cell - 1, 0)
+        elif tag in ("strong", "b"):
+            if not self.heading:
+                self.buf = self.buf.rstrip() + "**"
+        elif self.cell:
+            return
+        elif tag in ("ul", "ol"):
             self.flush()
             self.depth = max(self.depth - 1, 0)
-        elif tag in ("li", "p", "h1", "h2", "h3", "h4", "h5", "h6"):
+        elif tag in ("li", "p") or tag in _HEADINGS or tag in _BLOCK_TAGS:
             self.flush()
-        elif tag == "pre":
-            self.flush()
-            self.pre = max(self.pre - 1, 0)
+            self.heading = False
+            if tag == "pre":
+                self.pre = max(self.pre - 1, 0)
+            elif tag == "tr":
+                self.cells_in_row = 0
 
     def handle_data(self, data):
         if self.pre:
@@ -373,10 +404,12 @@ class _TextParser(html.parser.HTMLParser):
             self.buf += rest
             return
         text = re.sub(r"\s+", " ", data)
-        self.buf += text.lstrip() if not self.buf else text
+        self.buf += text.lstrip() if not self.buf or self.buf.endswith(" ") else text
 
 
 def html_to_text(s: str) -> str:
+    if not looks_like_html(s):
+        return s
     parser = _TextParser()
     parser.feed(s)
     parser.close()

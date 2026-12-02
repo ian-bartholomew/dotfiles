@@ -79,6 +79,14 @@ class TestAc(unittest.TestCase):
 class TestHtml(unittest.TestCase):
     JIRA = ("<p>x</p><h3>AC</h3><ul><li><p>a <code>b</code></p><ul><li><p>c</p></li></ul></li>"
             "<li><p>d</p></li></ul>")
+    BOLD = "<p><strong>Acceptance Criteria</strong></p><ul><li>x</li></ul>"
+    DIVS = "<div>one</div><div>two</div>"
+    TABLE = "<table><tbody><tr><th>Name</th><th>Value</th></tr><tr><td><p>a</p></td><td>b</td></tr></tbody></table>"
+    ENTITY = "<p>Use &lt;p&gt; here</p>"
+    MIXED = ("<h1>T</h1><p>Tom &amp; Jerry &lt;3&gt; &#39;q&#39;</p><p>one<br>two</p>"
+             "<pre><code>a  b\n  c</code></pre><ol><li>n</li></ol><span>s</span>")
+    MD_BR = "Intro\n\n| col | note |\n|---|---|\n| a | b<br>c |\n\n## AC\n- one\n- two\n- three\n"
+    MD_CODE = "Wrap it in `<code>` tags.\n\n## AC\n- one\n"
 
     def test_jira_html_ac(self):
         text = html_to_text(self.JIRA)
@@ -86,16 +94,30 @@ class TestHtml(unittest.TestCase):
         self.assertEqual(extract_ac(text), ["a b", "c", "d"])
         self.assertEqual(extract_ac(text), extract_ac("x\n### AC\n- a b\n  - c\n- d"))
 
-    def test_headings_breaks_pre_and_entities(self):
-        out = html_to_text("<h1>T</h1><p>Tom &amp; Jerry &lt;3&gt; &#39;q&#39;</p><p>one<br>two</p>"
-                           "<pre><code>a  b\n  c</code></pre><ol><li>n</li></ol><span>s</span>")
-        self.assertEqual(out, "# T\nTom & Jerry <3> 'q'\none\ntwo\na  b\n  c\n- n\ns")
+    def test_bold_heading(self):
+        self.assertEqual(html_to_text(self.BOLD), "**Acceptance Criteria**\n- x")
+        self.assertEqual(extract_ac(html_to_text(self.BOLD)), ["x"])
+        self.assertEqual(extract_ac(html_to_text("<h3><strong>AC</strong></h3><ul><li>y</li></ul>")), ["y"])
 
-    def test_markdown_is_not_html(self):
-        md = "Use <dir> here.\n\n## AC\n- a < b\n- c"
-        self.assertFalse(looks_like_html(md))
-        self.assertTrue(looks_like_html("<p>x</p>"))
-        self.assertTrue(looks_like_html("text<br/>more"))
+    def test_blocks_and_tables(self):
+        self.assertEqual(html_to_text(self.DIVS), "one\ntwo")
+        self.assertEqual(html_to_text(self.TABLE), "Name | Value\na | b")
+
+    def test_headings_breaks_pre_and_entities(self):
+        self.assertEqual(html_to_text(self.MIXED), "# T\nTom & Jerry <3> 'q'\none\ntwo\na  b\n  c\n- n\ns")
+
+    def test_markdown_passes_through(self):
+        self.assertEqual(html_to_text(self.MD_BR), self.MD_BR)
+        self.assertEqual(extract_ac(html_to_text(self.MD_BR)), ["one", "two", "three"])
+        self.assertEqual(html_to_text(self.MD_CODE), self.MD_CODE)
+        self.assertFalse(looks_like_html("text<br/>more"))
+        self.assertTrue(looks_like_html("  <P>x</P>"))
+
+    def test_idempotent(self):
+        self.assertEqual(html_to_text(self.ENTITY), "Use <p> here")
+        for x in (self.JIRA, self.BOLD, self.DIVS, self.TABLE, self.ENTITY, self.MIXED, self.MD_BR, self.MD_CODE):
+            once = html_to_text(x)
+            self.assertEqual(html_to_text(once), once, x)
 
 
 class TestDismissed(unittest.TestCase):
