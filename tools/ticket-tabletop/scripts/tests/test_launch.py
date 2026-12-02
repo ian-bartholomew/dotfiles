@@ -234,7 +234,19 @@ class MainTests(TabletopTestCase):
         state = json.loads((d / "state.json").read_text())
         self.assertEqual((state["status"], state["phase"], state["key"]), ("in-progress", "start", "FAKE-1"))
         self.assertFalse((d / ".control" / "mcp.json").exists())
-        self.assertEqual(json.loads((d / ".control" / "accounts.json").read_text()), {"accounts": {}})
+        acc = json.loads((d / ".control" / "accounts.json").read_text())
+        self.assertEqual(acc["accounts"], {})
+        self.assertEqual(set(acc["aws_files"]), {"config_file", "shared_credentials_file"})
+
+    def test_pins_aws_files_from_env(self):
+        (self.root / "tabletops" / "FAKE-1-2026-11-30").rmdir()
+        cfg = self.root / "aws-config"
+        cfg.write_text("")
+        env = {"AWS_CONFIG_FILE": str(cfg), "AWS_SHARED_CREDENTIALS_FILE": str(self.root / "missing")}
+        with mock.patch.dict(os.environ, env):
+            self.run_main()
+        acc = json.loads((self.root / "tabletops/FAKE-1-2026-11-30/.control/accounts.json").read_text())
+        self.assertEqual(acc["aws_files"], {"config_file": os.path.realpath(cfg), "shared_credentials_file": None})
 
     def test_dry_run_prints_argv(self):
         (self.root / "tabletops" / "FAKE-1-2026-11-30").rmdir()

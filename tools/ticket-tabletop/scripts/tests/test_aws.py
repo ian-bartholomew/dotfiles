@@ -14,7 +14,7 @@ from helpers import SKILL, TabletopTestCase  # noqa: F401
 import aws_readonly
 from aws_readonly import call, classify, load_allowlist, main as aws_main, parse_params
 from build_baseline import build
-from tabletop_lib import TabletopError, atomic_write_json
+from tabletop_lib import TabletopError, atomic_write_json, read_json
 
 STUB = """#!/bin/sh
 {{ printf 'ARG %s\\n' "$@"; env; }} > {out}
@@ -176,6 +176,46 @@ class CallTests(AwsTestCase):
         self.assertEqual(child, f"/usr/bin:/bin:{os.path.realpath(self.bin)}")
         self.assertNotIn("", child.split(":"))
 
+    def test_symlinked_aws_keeps_symlink_dir_on_path(self):
+        self.stub()
+        real = self.bin
+        link_dir = self.root / "linkbin"
+        link_dir.mkdir()
+        (link_dir / "aws").symlink_to(real / "aws")
+        os.environ["PATH"] = str(link_dir)
+        call(self.dir, "dev", "s3api", "HeadBucket", ["--bucket", "x"], "us-east-1")
+        self.assertEqual(self.seen()["env"]["PATH"], f"/usr/bin:/bin:{link_dir}")
+
+    def pin(self, **files):
+        path = self.dir / ".control" / "accounts.json"
+        data = read_json(path)
+        data["aws_files"] = files
+        atomic_write_json(path, data)
+
+    def test_pinned_config_file_passed(self):
+        self.stub()
+        cfg = self.root / "cfg"
+        cfg.write_text("")
+        self.pin(config_file=str(cfg), shared_credentials_file=None)
+        os.environ["AWS_CONFIG_FILE"] = "/elsewhere"
+        call(self.dir, "dev", "s3api", "HeadBucket", ["--bucket", "x"], "us-east-1")
+        env = {k: v for k, v in self.seen()["env"].items() if k not in ("PWD", "SHLVL", "_", "OLDPWD")}
+        self.assertEqual(set(env), {"PATH", "HOME", "AWS_PROFILE", "AWS_CONFIG_FILE"})
+        self.assertEqual(env["AWS_CONFIG_FILE"], str(cfg))
+
+    def test_pinned_null_leaves_key_absent(self):
+        self.stub()
+        self.pin(config_file=None, shared_credentials_file=None)
+        os.environ["AWS_CONFIG_FILE"] = "/elsewhere"
+        call(self.dir, "dev", "s3api", "HeadBucket", ["--bucket", "x"], "us-east-1")
+        self.assertNotIn("AWS_CONFIG_FILE", self.seen()["env"])
+
+    def test_pinned_missing_file_rejected(self):
+        self.stub()
+        self.pin(config_file=str(self.root / "nope"))
+        self.assertRaises(TabletopError, call, self.dir, "dev", "s3api", "HeadBucket", ["--bucket", "x"], "us-east-1")
+        self.assertFalse(self.out.exists())
+
     def test_missing_cli_writes_ledger_line(self):
         os.environ["PATH"] = str(self.bin)
         self.assertRaises(TabletopError, call, self.dir, "dev", "s3api", "HeadBucket", ["--bucket", "x"], "us-east-1")
@@ -299,10 +339,13 @@ class BaselineTests(AwsTestCase):
             "C-002": {"key": "dev/us-east-1/-/s3-bucket/a"},
             "C-003": {"kind": "s3-bucket", "key": "bad-key"},
             "C-004": {"kind": "s3-bucket", "key": "dev/us-east-1/-/s3-bucket/ok"},
+            "C-005": {"kind": "s3-bucket", "key": 5},
         })
         with redirect_stderr(io.StringIO()):
             out = build(self.dir)["entries"]
-        self.assertEqual([out[c]["result"] for c in ("C-001", "C-002", "C-003", "C-004")], ["error", "error", "error", "ok"])
+        self.assertEqual([out[c]["result"] for c in ("C-001", "C-002", "C-003", "C-004", "C-005")],
+                         ["error", "error", "error", "ok", "error"])
+        self.assertIsNone(out["C-005"]["account"])
 
     def test_bad_lookup_column_names_kind(self):
         self.write_catalog({})

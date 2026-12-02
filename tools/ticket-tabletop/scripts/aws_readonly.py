@@ -104,7 +104,8 @@ def call(dir: Path, account: str, service: str, operation: str, args: list, regi
     ledger = Ledger(dir / "setup-ledger.jsonl", "setup")
     note = f"{service} {operation} {account} {region}"
 
-    accounts = (read_json(dir / ".control" / "accounts.json", {}) or {}).get("accounts", {})
+    control = read_json(dir / ".control" / "accounts.json", {}) or {}
+    accounts = control.get("accounts", {})
     if account not in accounts or not accounts[account].get("profile"):
         _reject(ledger, note, "account is not pinned")
     try:
@@ -129,10 +130,18 @@ def call(dir: Path, account: str, service: str, operation: str, args: list, regi
         argv += [f"--{name}", value]
     argv += ["--region", region, "--output", "json", "--no-cli-pager"]
     env = {
-        "PATH": "/usr/bin:/bin:" + os.path.dirname(aws),
+        "PATH": "/usr/bin:/bin:" + os.path.dirname(os.path.abspath(found)),
         "HOME": str(Path.home()),
         "AWS_PROFILE": accounts[account]["profile"],
     }
+    pinned = control.get("aws_files") or {}
+    for field, var in (("config_file", "AWS_CONFIG_FILE"), ("shared_credentials_file", "AWS_SHARED_CREDENTIALS_FILE")):
+        path = pinned.get(field)
+        if path is None:
+            continue
+        if not isinstance(path, str) or not os.path.isabs(path) or not os.path.isfile(path):
+            _reject(ledger, note, f"pinned {field} is not an existing absolute file", "error")
+        env[var] = path
 
     timed_out = False
     rc, stdout, stderr = 1, "", ""

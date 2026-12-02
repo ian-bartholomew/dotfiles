@@ -8,6 +8,8 @@ Launch it with:
 
 `--dry-run` prints the `claude` command line (prefixed with `ENABLE_CLAUDEAI_MCP_SERVERS=false`, which the session needs so the claude.ai connector doesn't suppress the shim) and skips AWS and the session. The launcher passes `fbg-core-shim` as a second `--plugin-dir` instead of using strict MCP mode, and refuses to launch if the shim manifest is missing or lists any server besides `atlassian`. In the commands below, `S` is this directory and `<dir>` is the work directory the launcher prints.
 
+The launcher pins the AWS config and credentials file paths from your shell (`AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`) into `.control/accounts.json`, and the session can't change them. `aws_readonly.py` passes only those pinned paths to the `aws` CLI.
+
 ## M0 verification
 
 M0 is a manual gate. Launch once with a throwaway key and the empty snapshot (`bin/tabletop FAKE-1 --snapshot S/scripts/tests/fixtures/m0-snapshot.json`), run each item, and fill in the table. Any failure stops the build: write what failed and the fallback, then bring it back for a decision.

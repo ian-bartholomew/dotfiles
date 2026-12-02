@@ -198,6 +198,15 @@ def lookup_accounts(accounts: dict, dry_run: bool, runner) -> dict:
     return result
 
 
+def pinned_aws_files() -> dict:
+    out = {}
+    for field, var in (("config_file", "AWS_CONFIG_FILE"), ("shared_credentials_file", "AWS_SHARED_CREDENTIALS_FILE")):
+        raw = os.environ.get(var)
+        real = os.path.realpath(os.path.expanduser(raw)) if raw else None
+        out[field] = real if real and os.path.isfile(real) else None
+    return out
+
+
 def prepare_dir(dir: Path, resume: bool, args, settings: dict, accounts: dict, now: datetime) -> Path | None:
     control = dir / ".control"
     control.mkdir(parents=True, exist_ok=True)
@@ -205,7 +214,7 @@ def prepare_dir(dir: Path, resume: bool, args, settings: dict, accounts: dict, n
         os.chmod(control, 0o755)
     configs = {
         "tabletop-settings.json": settings,
-        "accounts.json": {"accounts": accounts},
+        "accounts.json": {"accounts": accounts, "aws_files": pinned_aws_files()},
     }
     for name, obj in configs.items():
         atomic_write_json(control / name, obj)

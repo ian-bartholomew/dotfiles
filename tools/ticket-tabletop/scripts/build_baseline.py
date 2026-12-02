@@ -33,7 +33,7 @@ def build(dir: Path) -> dict:
     for cid, item in sorted(catalog.items()):
         kind_name = item.get("kind") if isinstance(item, dict) else None
         key = item.get("key") if isinstance(item, dict) else None
-        if not kind_name or not key:
+        if not kind_name or not key or not isinstance(key, str) or not isinstance(kind_name, str):
             print(f"baseline: {cid} has no kind or key", file=sys.stderr)
             entries[cid] = {"result": "error", "account": None}
             continue
