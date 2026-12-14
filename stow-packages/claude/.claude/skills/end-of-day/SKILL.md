@@ -1,7 +1,7 @@
 ---
 name: end-of-day
-description: This skill should be used when the user asks to "end of day", "EOD", "run end of day", "wrap up the day", or runs "/end-of-day". Captures the day's Zoom + Slack signal into the wiki, reviews meeting action items into Todoist, audits project log.md files for today's entries, runs a verify-status snapshot, and synthesizes today's daily-note EOD section. Friday adds a weekly retrospective.
-version: 0.5.0
+description: This skill should be used when the user asks to "end of day", "EOD", "run end of day", "wrap up the day", or runs "/end-of-day". Captures the day's Zoom + Slack signal into the wiki, collects meeting action items into the daily note, audits project log.md files for today's entries, runs a verify-status snapshot, and synthesizes today's daily-note EOD section. Friday adds a weekly retrospective.
+version: 0.7.0
 argument-hint: "[--unattended]"
 allowed-tools:
   [
@@ -21,26 +21,14 @@ allowed-tools:
 
 # End-of-Day Skill
 
-Run the full end-of-day pipeline: pull the day's meetings, extract Slack learnings (support + internal channels to `raw/`), review meeting action items into Todoist, audit project logs for today's work, compile everything into the wiki, run a verify-status snapshot, and synthesize today's daily-note EOD section.
-
-## Purpose
-
-Provide a single command that runs the complete daily wrap-up workflow with interactive gates at every step. Chains together meeting ingestion, two Slack-learning extractions, meeting action item review, a project-log audit (enforcing the CLAUDE.md rule that any project work must produce a `log.md` entry), the full compile pipeline, a read-only verify-status snapshot, and finally a daily-note synthesis pass — so the user doesn't have to remember to run each one manually at end of day.
-
-## When to Use
-
-Invoke this skill when:
-
-- User explicitly runs `/end-of-day`
-- User mentions "end of day", "EOD", "wrap up the day", "end of day routine"
-- User wants to capture the day's meetings + Slack activity and roll it into the wiki in one pass
+Run the full end-of-day pipeline: pull the day's meetings, extract Slack learnings (support + internal channels to `raw/`), collect meeting action items for the daily note, audit project logs for today's work, compile everything into the wiki, run a verify-status snapshot, and synthesize today's daily-note EOD section.
 
 ## When NOT to Use
 
 - If the user only wants to pull meetings: use `/lyt-assistant:meeting-ingest`
 - If the user only wants the support channel into `raw/`: use `/lyt-assistant:support-learnings`
 - If the user only wants the internal channel into `raw/`: use `/lyt-assistant:internal-channel-learnings`
-- If the user only wants to review meeting action items into Todoist: use `/lyt-assistant:meeting-action-items`
+- If the user only wants to see recent meeting action items: use `/meeting-section-extract` with `Action Items`
 - If the user only wants to compile already-collected sources: use `/lyt-assistant:compile`
 
 ## Unattended Mode
@@ -54,21 +42,19 @@ listed here. If the `--unattended` token is absent, ignore this entire section.
 
 - **No interactive prompts of any kind. No continue/retry/halt prompts.** Every place
   the interactive flow would ask, take the documented auto-default and continue.
-- **Best-effort.** A mid-run sub-skill failure is logged to the report and the
-  run continues. The single exception is Step 0 pre-flight, which still HALTS.
-- **Error Handling prompts auto-resolve.** Every continue/retry/halt
-  ([c]/[r]/[h]) and quit ([q]) prompt in the Error Handling section
-  resolves automatically to Continue: log the failure and proceed best-effort.
-  The sole exception is Step 0 pre-flight, which still halts.
+- **Best-effort.** Every continue/retry/halt prompt in Error Handling resolves
+  to Continue: log the failure to the report and keep going. The one exception
+  is Step 0 pre-flight, which still HALTS.
 - **All writes are local and reversible.** The daily note (Step 8) is
   idempotently upserted; `raw/` (Steps 2, 3) and the wiki compile (Step 6) are
-  local and reviewable. No step publishes to an external service.
+  local and reviewable. No step publishes to an external service or creates
+  Todoist tasks.
 - **End every run with a notification** (Observability, below).
 
 ### Concurrency lock (first action, unattended)
 
 Before Step 0, acquire an exclusive lock so a catch-up run and a manual run
-cannot double-write the shared `/tmp` caches and `_action-item-state.json`:
+cannot double-write the shared `/tmp` caches or the daily note:
 
 ```bash
 # clear an orphaned lock older than 6h (a prior run that died without cleanup),
@@ -102,30 +88,14 @@ behavior, not an error.
   the skip/no-action option. Record every auto-default for the report. (These
   write to local `raw/`, which is reviewable and compiled later, so
   auto-defaulting is acceptable.)
-- **Step 4 (meeting action items):** run inline, no interactive prompts:
-  1. `python3 <skill-dir>/meeting_action_items.py list` -> candidates with
-     suggested title/due/priority.
-  2. `td task list --project Work --all --json` -> existing open todos.
-  3. Semantic pass: for each candidate that MEANS THE SAME as an existing open
-     todo (reworded duplicate the string layer would miss), mark it `skip`
-     (NON-terminal -- never `dismiss`). Only skip on high confidence; when
-     unsure, let it through as a `todo` (a near-dupe is recoverable; a dropped
-     commitment is not). Log each skip with the matched todo title.
-  4. Build the decisions JSON: surviving candidates -> `todo` with the script's
-     suggested due/priority; semantic dupes -> `skip`.
-  5. `python3 <skill-dir>/meeting_action_items.py apply --input <file>`. The
-     script independently dedups each `todo` against the live Work project and
-     returns `duplicate` (non-terminal) for any it catches -- this is the
-     deterministic backstop beneath the semantic pass.
-     Report created vs `skip` (semantic dupe) vs `duplicate` (script backstop);
-     never silently drop. (`<skill-dir>` is the meeting-action-items skill dir
-     announced when that skill loads.)
+- **Step 4 (meeting action items):** unchanged. It only reads and has no
+  prompts.
 - **Step 5 (project-log gate):** run the audit (detection) ONLY. Do NOT
   auto-write `log.md` entries. Record each gap in the report and add it to the
   Step 8 daily-note Follow-ups for the next interactive session.
 - **Step 6 (compile):** run non-interactively. (If the compile sub-skill exposes
   any prompt, take its default.)
-- **Step 8.7 (alert-noise weekly):** local writes (report notes + a log line) are
+- **Step 7.7 (alert-noise weekly):** local writes (report notes + a log line) are
   allowed unattended. Run non-interactively and catch-up; skip the skill's
   wiki-synthesis step. `pending` returning nothing is `nothing-to-do`, not a failure.
 - **Step 8 (daily-note synthesis):** auto-approve and write the drafted section.
@@ -150,74 +120,36 @@ behavior, not an error.
 ### Success checklist (what "ran cleanly" means)
 
 A clean unattended run satisfies all of: pre-flight passed; Slack steps 2/3
-reached and produced output or an honest nothing-to-do; Step 4 reported created
-vs skip vs duplicate with no silent drop; the daily-note section was written and
+reached and produced output or an honest nothing-to-do; Step 4 listed action items or
+reported nothing-new; the daily-note section was written and
 the post-write check returned exactly 1; the notification status is `ok`; and
 `wiki/_log.md` has the run entry for the resolved date.
 
 ## Pipeline Overview
 
-```
-Step 1: Meetings (background)     ──┐  Pull Zoom transcripts into meetings/<date>/
-                                    │  (meeting-ingest, background subagent)
-                                    │
-Step 1.5: Thread cache (fg)       ──┤  Fetch new #fes-platform-support thread
-                                    │  bodies once to /tmp/eod-fes-support-cache.json
-                                    │  (consumed by Step 2)
-                                    │
-Step 2: Support                     │  Extract support channel threads into raw/support_learnings/
-                                    │  (support-learnings, interactive)
-                                    │
-Step 3: Internal                    │  Extract #fes-platform-internal threads into raw/internal_learnings/
-                                    │  (internal-channel-learnings, interactive)
-                                    │
-Step 3.5: Join ─────────────────────┘  Wait for the Step 1 background subagent
-                                        to finish before running the remaining steps.
+| Step | What it does | Mode |
+| --- | --- | --- |
+| 0 | Probe Atlassian (fbg-core), Zoom, Slack MCPs; halt on any failure | gate |
+| 1 | `lyt-assistant:meeting-ingest`: Zoom transcripts into `meetings/<date>-<topic>/` | background subagent |
+| 1.5 | Fetch new #fes-platform-support thread bodies once into `/tmp/eod-fes-support-cache.json` | foreground |
+| 2 | `lyt-assistant:support-learnings`: support threads into `raw/support_learnings/` | interactive |
+| 3 | `lyt-assistant:internal-channel-learnings`: #fes-platform-internal into `raw/internal_learnings/` | interactive |
+| 3.5 | Join: wait for the Step 1 subagent | wait |
+| 4 | Meeting action items ingested since the last successful Step 4, via `meeting-section-extract` (no Todoist) | read-only |
+| 5 | Project-log gate: find projects touched today with no `log.md` entry, run `project-log-entry` | interactive |
+| 6 | `lyt-assistant:compile`: `raw/` into `wiki/` | automatic |
+| 7 | `verify-status` snapshot of JIRA / PR / git | read-only |
+| 7.5 | `work-board --dry-run --stale-days 7` drift report | read-only |
+| 7.7 | `alert-noise-report` for any closed week missing a note | local writes |
+| 8 | Draft and upsert today's EOD section in the daily note (Friday retro, Monday reconcile) | approve / edit / skip |
+| 9 | Report, appended to `wiki/_log.md` | automatic |
 
-Step 4: Meeting Action Items          Interactive review of the day's meeting action
-                                      items; creates Todoist tasks in the Work project
-                                      (meeting-action-items — consumes Step 1 output)
+Why this order:
 
-Step 5: Project-Log Gate              Audit projects/*/log.md for today's entries against
-                                      today's git/PR activity; invoke /project-log-entry
-                                      interactively for each gap (consumes Step 1
-                                      project mentions; runs before compile so any
-                                      added log entries are picked up by Step 6)
-
-Step 6: Compile                       Ingest raw/ into wiki/ + validate + discover links
-                                      (compile workflow — consumes Steps 2 & 3 output)
-
-Step 7: Verify-Status                 Run /verify-status read-only snapshot — feeds the
-                                      synthesis step with live JIRA / PR / git state
-
-Step 7.5: Work-board drift report     Run /work-board --dry-run --stale-days 7 — surface pending
-                                      moves, manual overrides, orphans, stale + sectionless cards
-
-Step 8.7: Alert-Noise Weekly          Generate #fes-platform-alerts noise report(s) for any completed
-                                      week that lacks one (alert-noise-report, self-gating catch-up;
-                                      writes local report notes only)
-
-Step 8: Daily-Note Synthesis          Draft today's EOD section into the daily note:
-                                      accomplishments, decisions, follow-ups, tomorrow,
-                                      blockers. On Fridays, add weekly retrospective +
-                                      "pick up Monday" list. On Mondays, reconcile
-                                      against last Friday's "pick up Monday" list and
-                                      flag drift. (interactive: approve / edit / skip)
-
-Step 9: Report                        Summary of full pipeline run, appended to wiki/_log.md
-```
-
-Why this shape:
-
-- **Step 1 in parallel:** `meeting-ingest` writes to `meetings/` (not `raw/`), uses Zoom MCP (not Slack), and nothing downstream within Steps 2–3 reads its output. Fully independent, runs as a background subagent and overlaps with everything else.
-- **Step 1.5 in the foreground:** the single thread fetch runs before Step 2 so the cache exists when the interactive support step reads the channel. The win is that each new thread's body is fetched once here instead of re-read live during Step 2's per-thread review.
-- **Steps 2 and 3 sequential:** these two retain interactive per-thread review (classify / resolve / dismiss). They share the user's attention, so they run one at a time.
-- **Step 4 after the join:** `meeting-action-items` reads from `meetings/`, which Step 1 populates. Placing it after the join guarantees Step 1's background subagent has finished without pulling Step 1 foreground and killing the parallelism with Steps 2–3.
-- **Step 5 (project-log gate) before compile:** auditing `projects/*/log.md` against today's PR/JIRA/git activity belongs before compile so any new log entries created at this gate get indexed by Step 6's compile. The user's attention is already on today's work after Step 4's action-item review, so this is the natural moment to flag missing log entries. Enforces the CLAUDE.md rule.
-- **Step 6 (compile) after Steps 2, 3, 5:** `compile` reads from `raw/` (filled by Steps 2 + 3) and indirectly from `projects/*/log.md` (touched by Step 5). Running it after both means the wiki indexes a complete picture.
-- **Step 7 (verify-status) after compile:** read-only snapshot of JIRA / PR / git state. Feeds Step 8 synthesis with live data. Placed after compile because synthesis is the consumer; running verify-status earlier wouldn't change its output and would interleave with the user-attention steps.
-- **Step 8 (synthesis) after verify-status:** the daily-note EOD section draws from both the captured signal (Steps 1, 2, 3, 4) and the live state from Step 7. Interactive gate (approve / edit / skip) before writing to the daily note. Friday and Monday variants live inside this step.
-- **Step 9 (report) last:** unchanged role — write `wiki/_log.md` entry summarizing the run.
+- Step 1 runs in the background because nothing in Steps 1.5-3 reads `meetings/`. Step 4 does, so it waits for the join at Step 3.5.
+- Steps 2 and 3 need the user's attention per thread, so they run one at a time. Step 1.5 fetches the support threads once so Step 2 reads them from a cache instead of Slack.
+- Step 5 runs before compile so any log entries it adds are indexed by Step 6 the same day.
+- Steps 7, 7.5 and 7.7 gather live state for Step 8's synthesis. Step 9 is always last.
 
 ## Prerequisites
 
@@ -226,9 +158,9 @@ Each sub-skill has its own requirements:
 - **Zoom MCP** (`claude.ai Zoom for Claude`) — for Step 1
 - **Slack MCP** (`claude.ai Slack`) — for Steps 2, 3 (support + internal channels)
 - **Atlassian MCP** — for JIRA reads in Step 7 (verify-status) and Step 8 synthesis (and the JIRA signals the Step 5 project-log gate consults)
-- **Todoist CLI (`td`) authenticated** — for Step 4 (creates Todoist tasks)
+- **Todoist CLI (`td`) authenticated**: for the read-only Todoist checks in Steps 7.5 and 8
 
-The three MCPs (Atlassian, Zoom, Slack) are verified up-front by Step 0 below. The pipeline halts loudly if any probe fails — the downstream steps cannot recover from silently-missing Slack/Zoom/Atlassian data, so partial-data runs are refused by design. The Todoist CLI and `obsidian` CLI are not probed: `td` is used only in Step 4 and fails loudly without poisoning the wiki, and `obsidian` is used only by Step 8's daily-note write, which degrades to terminal output when Obsidian is not running.
+Step 0 checks the three MCPs before anything runs. `td` and `obsidian` aren't checked: `td` is only read from, and the Step 8 write falls back to terminal output when Obsidian isn't running.
 
 ## Process Flow
 
@@ -248,7 +180,7 @@ Before dispatching any subagents or invoking any sub-skills, probe each MCP serv
 
 Run these three probes **in parallel** (single assistant message, three tool calls):
 
-1. **Atlassian MCP** — `mcp__plugin_fbg-core_atlassian__atlassianUserInfo` (no args). Success = returns user info. Failure = auth error, tool unavailable, or permission denied.
+1. **Atlassian MCP (fbg-core plugin)**: `mcp__plugin_fbg-core_atlassian__atlassianUserInfo` (no args). Probe this exact tool. Don't substitute the claude.ai Atlassian Rovo connector even if it's available; the rest of the pipeline expects fbg-core. If only `mcp__plugin_fbg-core_atlassian__authenticate` is listed, the server isn't authenticated, which counts as a failure. Success = returns user info. Failure = auth error, tool unavailable, or permission denied.
 2. **Zoom MCP** — `mcp__claude_ai_Zoom_for_Claude__recordings_list` with `page_size: 1` (and any required date arg set to today). Success = returns a recordings response (empty list is fine). Failure = auth error, tool unavailable, or permission denied.
 3. **Slack MCP** — `mcp__claude_ai_Slack__slack_search_users` with a minimal query (e.g. `query: "ian"`, `count: 1`). Success = returns a user search response. Failure = auth error, tool unavailable, or permission denied.
 
@@ -259,34 +191,20 @@ If any fail, halt with this message shape (fill in the actual status per row):
 ```
 End-of-Day pre-flight FAILED. The pipeline depends on three MCPs:
 
-  Atlassian MCP — [OK | FAILED: <error>]
-  Zoom MCP      — [OK | FAILED: <error>]
-  Slack MCP     — [OK | FAILED: <error>]
+  Atlassian MCP (fbg-core): [OK | FAILED: <error>]
+  Zoom MCP:                 [OK | FAILED: <error>]
+  Slack MCP:                [OK | FAILED: <error>]
 
-Fix the failing MCP(s) (typically: run /plugin, reauthorize the affected
-server, then retry) and re-run /end-of-day. The pipeline will not run
+Fix the failing MCP(s) and re-run /end-of-day. Atlassian: run /plugin,
+open fbg-core, reauthorize atlassian. Zoom / Slack: reconnect the claude.ai
+connector. The pipeline will not run
 with partial data — meeting-ingest (Zoom), support-learnings and
 internal-channel-learnings (Slack), and verify-status (Atlassian/JIRA)
 all depend on these MCPs, and silently degrading their output would
 corrupt the wiki compile and the daily-note synthesis.
 ```
 
-Do **not** offer "continue without this MCP" or "skip the failing step." The whole purpose of this gate is to refuse partial-data runs. The continue/retry/halt prompt in the per-step Error Handling section below applies only to _mid-run_ failures of an MCP that passed pre-flight (e.g. transient API errors, rate limits) — not to pre-flight failures.
-
-If the user fixes permissions and explicitly asks to "continue from Step 1" without re-running pre-flight, **still re-run Step 0 first**. Authorization can lapse mid-conversation, and the cost of one extra probe call is trivial compared to running the pipeline blind.
-
-**Step 0 is not negotiable under time pressure.** If the user invokes `/end-of-day` with "go fast", "skip checks", "I just want to wrap up", or any time-pressure framing, pre-flight still runs in full. The user's actual goal under that framing is a clean wrap-up — running with a silently-broken MCP corrupts the wiki compile and creates more cleanup the next morning, not less. A 1-2 second parallel probe block is cheaper than the cleanup.
-
-**Pre-flight failures are gates, not graceful-degrade sources.** The continue/retry/halt prompt in the per-step Error Handling section is for _mid-run_ failures only. The pre-flight three (Atlassian, Zoom, Slack) are explicit gates — there is no error-sentinel render path for them, no "skip this step" affordance, no `lookup failed: <error>` fallback. If you find yourself reasoning "other parts of this pipeline degrade gracefully, so I can let this probe failure through" — stop. That reasoning is wrong. The boundary is intentional: `td` and `obsidian` degrade; Atlassian/Zoom/Slack gate.
-
-### Rationalization counters
-
-| Excuse                                                                                                          | Reality                                                                                                                                                                                   |
-| --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "User said go fast — that overrides MANDATORY."                                                                 | No. User's goal is a clean wrap-up; partial-data EOD corrupts the wiki and creates more morning cleanup. Pre-flight runs in full.                                                         |
-| "I'll skip the probe and let the sub-skill fail naturally."                                                     | The whole point of Step 0 is to fail BEFORE dispatching subagents and writing partial output. Letting the sub-skill fail wastes the parallel run and may leave half-written files behind. |
-| "Atlassian is only for JIRA reads late in the run — I'll start now and deal with it at verify-status."          | No. Pre-flight fails fast so you don't spend the whole interactive run only to hit a dead verify-status and synthesis at the end. Halt and fix Atlassian up front.                        |
-| "User verbally hinted Zoom auth is flaky — but the skill probes anyway, so I'll skip the probe to save a call." | The probe IS the signal. A user warning is additional evidence the probe will catch something, not a reason to skip it.                                                                   |
+Pre-flight always runs in full: when the user says "go fast" or "skip checks", when they hint a connector is flaky, and when they ask to resume mid-pipeline (auth can lapse mid-conversation). A partial-data run corrupts the wiki compile and the daily note, which costs far more to clean up the next morning than a 2-second probe. Never offer a continue or skip path for a failed probe. The continue/retry/halt prompt in Error Handling is only for mid-run failures of an MCP that already passed. `td` and `obsidian` degrade; Atlassian, Zoom and Slack gate.
 
 ### Step 1: Meeting Ingest (background subagent)
 
@@ -377,30 +295,33 @@ Before starting compile, ensure the Step 1 (meeting-ingest) background subagent 
 
 - If the runtime has already delivered its completion notification, read its result block and record status + summary. If still running, wait for the completion notification — do NOT poll, sleep, or proactively check; the runtime notifies on completion.
 - The two foreground interactive steps (2 and 3) almost always take longer than the background subagent, so this wait is usually instant.
-- **Missing-notification fallback:** if the subagent is still running 5 minutes after Steps 2 + 3 have both completed (or 10 minutes from initial dispatch, whichever is later) and no completion notification has arrived (e.g. the runtime dropped the event, or the subagent crashed silently without reporting), surface this to the user, treat the subagent as failed, and apply the continue / retry / halt prompt below. Do not hang Step 3.5 indefinitely. These thresholds are deliberately generous — `meeting-ingest` typically finishes well under 5 minutes, so a 5-minute post-Steps-2+3 budget catches genuine hangs without false positives.
+- **Missing-notification fallback:** if no completion notification has arrived 5 minutes after Steps 2 and 3 finish (or 10 minutes after dispatch, whichever is later), treat the subagent as failed and apply the continue / retry / halt prompt. `meeting-ingest` normally finishes well under 5 minutes, so this catches real hangs without false alarms.
 - If the subagent reported a failure (e.g. Zoom MCP unauthed), apply the same continue / retry / halt prompt described in Error Handling below.
 
-### Step 4: Meeting Action Items
+### Step 4: Meeting Action Items (read-only)
 
-Invoke the meeting-action-items skill with no arguments (its default lookback is "since last run, fallback 2 days"). Step 1 has finished by this point, so any meetings ingested in Step 1 are now visible to this step.
+Collect action items from meetings ingested since the last successful Step 4, so they show up in the daily note's Follow-ups. Nothing is written to Todoist or to `meetings/`.
 
-```
-Skill: lyt-assistant:meeting-action-items
-Args: (none)
-```
+The cutoff is a time, not a date. A meeting held after today's run is ingested by tomorrow's Step 1 into a folder dated today. A date window starting tomorrow would skip it, but a cutoff time catches it because its summary file is newer.
 
-**Must run interactively in the foreground session.** Invoke via the `Skill` tool in the main conversation — do NOT dispatch via `Agent` (background or foreground) and do NOT instruct it to "run non-interactively." The skill drives a per-item prompt loop that requires the user at the keyboard: `[t]` make todo / `[d]` dismiss / `[s]` skip / `[q]` quit, plus a bulk-triage shortcut. A subagent has no way to surface those prompts to the user, so dispatching it that way would either hang, auto-default every item, or silently dismiss work that should have become a todo.
+1. **Cutoff:** find the last `(action-items-cutoff: <YYYY-MM-DDTHH:MM:SS>)` in `wiki/_log.md`. Step 9 writes it only when Step 4 succeeded, so a failed or skipped Step 4 is retried on the next run. Then record now as this run's cutoff: `date +%Y-%m-%dT%H:%M:%S`.
+2. **Extract:** Step 1 has finished by now, so newly ingested meetings are included.
 
-In `--unattended` mode this step does NOT run interactively -- see Unattended
-Mode > Per-step deltas > Step 4 for the inline auto-todo + dedup flow.
+   ```bash
+   python3 ~/.claude/skills/meeting-section-extract/scripts/extract.py "Action Items" --mine --last 14 --newer-than <previous cutoff>
+   ```
 
-Track for the run: number of items reviewed, number of new todos created, number dismissed, number skipped.
+   If no cutoff is in the log yet (the first run after this change), use `--on <today>` instead of `--last 14 --newer-than`. `--mine` keeps open items owned by me, the team, or no one, and reports how many it dropped (someone else's, or already checked off). Don't re-filter by hand. A summary that was edited since the cutoff shows up again, which is harmless because checked-off items are dropped.
+3. **Hand off:** pass the output to Step 8 for the Follow-ups section, grouped by meeting, with each bullet's wording kept. Mention any `MISSING_SUMMARY` folders in the report.
+
+There are no prompts, so this step runs the same way in `--unattended` mode.
+
+Track: meetings scanned, items collected, items dropped, meetings with no summary file (all printed by the script).
 
 Record status:
 
-- `ok` — items reviewed and any todos created
-- `nothing-new` — no unhandled action items in the lookback window
-- `quit-early` — user quit mid-loop; still proceed to Step 5 with partial progress
+- `ok`: N action items collected
+- `nothing-new`: no new action items since the cutoff
 - `failed` — see Error Handling
 
 ### Step 5: Project-Log Gate
@@ -477,7 +398,7 @@ Next Up / In Progress with no Todoist activity in 7 days - ask whether each is s
 and any sectionless cards in the Work project
 (`td task list --project "Work" --json` entries with null sectionId) as filing candidates.
 
-### Step 8.7: Alert-Noise Weekly (catch-up)
+### Step 7.7: Alert-Noise Weekly (catch-up)
 
 Generate the weekly #fes-platform-alerts noise report when a new week has closed.
 Self-gating and cheap on days with nothing to do.
@@ -513,7 +434,7 @@ Draft today's end-of-day section into the daily note. Interactive: present the d
 
 **Inputs:**
 
-- Captured signal from Steps 1, 2, 3, 4 (meetings ingested, threads extracted, action items reviewed)
+- Captured signal from Steps 1, 2, 3, 4 (meetings ingested, threads extracted, action items collected)
 - Live state from Step 7 verify-status (today's PR merges, JIRA transitions, drift findings, the NEXT: recommendation)
 - Project-log audit results from Step 5 (which projects got new entries today)
 - **Stale-PR scan:** any open PR I authored where `updatedAt` is older than 5 days ago (computed from verify-status output — if absent, run `gh search prs --author=ian-at-fes --state=open --json number,title,url,updatedAt` inline). These feed the Follow-ups section as nudge candidates.
@@ -522,12 +443,13 @@ Draft today's end-of-day section into the daily note. Interactive: present the d
 
 **Daily-note path:** Resolve via the Obsidian CLI, identically to /start-of-day and /daily-standup:
 
-    obsidian daily                              # ensure today's note exists
-    DAILY_NOTE_PATH="$(obsidian daily:path)"    # canonical absolute path
+    obsidian daily                                    # ensure today's note exists
+    VAULT="$(obsidian vault info=path)"
+    DAILY_NOTE_PATH="$VAULT/$(obsidian daily:path)"   # daily:path is vault-relative
 
 Never construct the path manually. Do NOT write to `raw/daily/<date>.md`: that directory remains in use by memory-flush hooks (session logs) and by lyt-assistant's compile (`/compile daily` source), but the EOD section no longer lives there. Pre-2026-06-09 EOD sections remain in `raw/daily/` and are not migrated.
 
-**Obsidian-not-running fallback:** if `obsidian daily` or `obsidian daily:path` exits non-zero, emit the fully rendered EOD section to the terminal as a one-time fallback, skip the file write, and record Step 8 status as `ok (terminal fallback)`. Do not fall back to the old `raw/daily/` path. Re-running Step 8 after opening Obsidian upserts cleanly.
+**Obsidian-not-running fallback:** if any of these three `obsidian` commands exits non-zero, emit the fully rendered EOD section to the terminal as a one-time fallback, skip the file write, and record Step 8 status as `ok (terminal fallback)`. Do not fall back to the old `raw/daily/` path. Re-running Step 8 after opening Obsidian upserts cleanly.
 
 **Default section template (append to existing daily note):**
 
@@ -549,7 +471,7 @@ Never construct the path manually. Do NOT write to `raw/daily/<date>.md`: that d
 
 ### Follow-ups
 
-- <Open action items created in Step 4>
+- <Meeting action items from Step 4, grouped by meeting>
 - <verify-status drift findings>
 - <Stale PRs (open, mine, updatedAt > 5 days ago) — nudge or close>
 - <Overdue or due-today Todoist #work items still open — snooze, complete, or carry forward>
@@ -624,70 +546,25 @@ Record status:
 
 ### Step 9: Final Report
 
-Summarize the full end-of-day run in one block:
-
-```
-End-of-Day Complete
-
-  Step 1 — Meetings (parallel):
-    New meetings: 3
-    Skipped (already present): 2
-
-  Step 2 — Support → raw/:
-    New threads: 4
-    Files written: 1 (raw/support_learnings/2026-05-12.md)
-
-  Step 3 — Internal → raw/:
-    New threads: 6 (2 decision, 1 incident, 3 knowledge)
-    Files written: 1 (raw/internal_learnings/2026-05-12.md)
-
-  Step 4 — Meeting Action Items:
-    Items reviewed: 5
-    Todos created: 3
-    Dismissed: 1
-    Skipped: 1
-
-  Step 5 — Project-Log Gate:
-    Projects audited: 4
-    Missing today-entry: 2
-    New entries created: 2
-    Skipped: 0
-
-  Step 6 — Compile:
-    Articles created: 4
-    Articles updated: 2
-    Stubs created: 1
-    Validation fixes: 1
-    New connections: 7
-
-  Step 7 — Verify-Status:
-    NEXT: merge PR #1842 (approved, clean, mine)
-    Drift findings: 1 (load-testing-environment/log.md stale-pr)
-
-  Step 8 — Daily-Note Synthesis:
-    Daily note: <output of obsidian daily:path>
-    Sections written: standard + Friday weekly retro
-    User action: approved
-
-  Activity logged to: wiki/_log.md
-```
-
-Then append an end-of-day block to `wiki/_log.md`:
+Print the run summary to the terminal, then append the same block to `wiki/_log.md`. One line per step, with the counts tracked above and the resolved run date in the heading:
 
 ```markdown
 ## [2026-05-12] end-of-day | Daily Pipeline
 
-- Meetings ingested: 3
-- Support threads → raw/: 4
+- Meetings ingested: 3 (2 already present)
+- Support threads → raw/: 4 (raw/support_learnings/2026-05-12.md)
 - Internal threads → raw/: 6 (2 decision, 1 incident, 3 knowledge)
-- Meeting action items: 5 reviewed, 3 created, 1 dismissed, 1 skipped
+- Meeting action items: 3 collected from 4 meetings (2 dropped) (action-items-cutoff: 2026-05-12T17:04:31)
 - Project-log gate: 4 audited, 2 missing entries, 2 created
-- Compile: 4 created, 2 updated, 7 new connections
+- Compile: 4 created, 2 updated, 1 stub, 1 validation fix, 7 new connections
 - Verify-status: NEXT: merge PR #1842; 1 drift finding
+- Work-board drift: 2 pending moves, 1 orphan, 1 stale card
 - Alert-noise weekly: 1 week generated (2026-07-09) [or nothing-to-do]
-- Daily-note synthesis: standard + Friday weekly retro (approved)
+- Daily-note synthesis: standard + Friday weekly retro (approved), <daily note path>
 - Step failures: none
 ```
+
+Write the `(action-items-cutoff: ...)` marker, with the time recorded in Step 4, only when Step 4's status is `ok` or `nothing-new`. Leave it off when Step 4 failed or didn't run, so the next run starts from the previous cutoff.
 
 If any steps failed or were skipped, list them in a `- Step failures:` line.
 
@@ -723,42 +600,18 @@ If a sub-skill starts but errors part-way through (e.g. Slack API rate limit, a 
 
 This is not an error. Mark the step `nothing-to-do` and continue without prompting.
 
-### `meeting-action-items` Quits Early
-
-If the user hits `[q]` partway through Step 4's per-item loop, treat that as `ok` (partial-progress), report how far the run got, and continue to Step 5 — compile and the final report are still useful.
-
 ### Pipeline Interruption
 
-If the user cancels mid-pipeline, also stop the Step 1 background subagent, if still running — use `TaskStop` on its agent ID. Then report what was completed and what remains:
-
-```
-End-of-Day interrupted after Step 2 (Support Learnings).
-
-Completed:
-  - Step 1: Meetings — 3 new (background subagent finished before interrupt)
-  - Step 2: Support → raw/ — 4 new threads
-
-Not yet run:
-  - Step 3: Internal Channel — run /lyt-assistant:internal-channel-learnings
-  - Step 4: Meeting Action Items — run /lyt-assistant:meeting-action-items
-  - Step 5: Project-Log Gate — run /project-log-entry per affected project
-  - Step 6: Compile — run /lyt-assistant:compile (will pick up Step 2 output plus Step 3 if you run it)
-  - Step 7: Verify-Status — run /verify-status
-  - Step 8: Daily-Note Synthesis — manually draft today's EOD section in the canonical daily note (`obsidian daily:path`)
-```
-
-If the background subagent was still running when the interrupt happened, mark it `cancelled` instead of `ok` and note what its last reported progress was, if available.
+If the user cancels mid-pipeline, stop the Step 1 background subagent if it's still running (`TaskStop` on its agent ID; mark it `cancelled` with its last reported progress). Then report which steps finished, with their status, and for each step not yet run, the command that runs it on its own (see Related Skills). For Step 8 that means drafting the EOD section by hand in the daily note.
 
 ## Related Skills
 
 - **/lyt-assistant:meeting-ingest** — Pull Zoom transcripts (Step 1)
 - **/lyt-assistant:support-learnings** — Support channel → `raw/support_learnings/` (Step 2)
 - **/lyt-assistant:internal-channel-learnings** — Internal channel → `raw/internal_learnings/` (Step 3)
-- **/lyt-assistant:meeting-action-items** — Interactive review of meeting action items into Todoist (Step 4)
+- **/meeting-section-extract**: read-only pull of meeting action items (Step 4)
 - **/lyt-assistant:compile** — Full compilation pipeline (Step 6; itself chains `/lyt-assistant:ingest` → `/lyt-assistant:lint` → `/lyt-assistant:discover-links`)
-- **/alert-noise-report** - #fes-platform-alerts weekly noise report; self-gating catch-up (Step 8.7)
+- **/alert-noise-report** - #fes-platform-alerts weekly noise report; self-gating catch-up (Step 7.7)
+- **/verify-status** (Step 7), **/work-board** (Step 7.5), **/project-log-entry** (Step 5)
 - **/start-of-day** — Morning counterpart; lists today + overdue Todoist tasks with an inline edit loop (user-private skill at `~/.claude/skills/start-of-day/`)
 
-## Summary
-
-The end-of-day skill runs the full daily wrap-up: pull the day's Zoom meetings, extract two Slack channels' worth of learnings (support and internal channels to `raw/`), review the day's meeting action items into Todoist, then compile `raw/` into the wiki. It chains the sub-skills in order so the day's commitments and Slack-derived notes get captured and into the wiki the same day rather than waiting until the next compile. Use `/end-of-day` as the single command to wrap up the workday.

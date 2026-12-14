@@ -471,4 +471,3 @@ Loaded draft (512 words). Skipping to review.
 
 - `~/Documents/Work/wiki/concepts/one-pager-and-rfc.md` — canonical one-pager vs RFC reference. Read this if the user asks "what goes in a one-pager?" or pushes back on the section template.
 - `skills/research/SKILL.md` — sibling skill that follows the same draft → parallel reviewer → finalize pattern. Useful reference for the dispatch idiom.
-- `skills/meeting-action-items/SKILL.md` — sibling skill that uses interactive `AskUserQuestion` mid-loop with state preserved across interruptions.
